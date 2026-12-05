@@ -162,7 +162,7 @@ class MainActivity : Activity(), VoronoiView.Host {
             numColumns = 4
             isVerticalScrollBarEnabled = false
             adapter = drawerAdapter
-            setOnItemClickListener { _, _, i, _ -> launchFromDrawer(drawerApps[i]) }
+            setOnItemClickListener { _, v, i, _ -> launchFromDrawer(drawerApps[i], (v as ViewGroup).getChildAt(0)) }
             setOnItemLongClickListener { _, v, i, _ ->
                 val icon = (v as ViewGroup).getChildAt(0)
                 icon.startDragAndDrop(ClipData.newPlainText(DRAG_LABEL, drawerApps[i].comp), View.DragShadowBuilder(icon), null, 0)
@@ -404,14 +404,19 @@ class MainActivity : Activity(), VoronoiView.Host {
         }
     }
 
-    /** The app fades in over whatever the launcher shows (instead of the default sideways slide). */
-    private fun fadeOptions() = if (store.animMs > 0)
-        ActivityOptions.makeCustomAnimation(this, R.anim.app_enter, R.anim.launcher_hold).toBundle()
-    else ActivityOptions.makeCustomAnimation(this, 0, 0).toBundle()
+    /**
+     * Replaces the system's default sideways slide. Android ignores custom enter/exit animations
+     * when a launch starts a new task (every launch from a home screen), but it does honor the
+     * classic launcher "scale-up" style: the app grows out of [from] while fading in, and the
+     * launcher stays put underneath. Starting from the whole screen leaves only the fade.
+     */
+    private fun launchOptions(from: View = window.decorView) =
+        ActivityOptions.makeScaleUpAnimation(from, 0, 0, from.width, from.height).toBundle()
 
-    private fun launchFromDrawer(e: AppEntry) {
+    /** From the drawer the app grows out of the tapped icon. */
+    private fun launchFromDrawer(e: AppEntry, from: View? = null) {
         showDrawer(false)
-        launch(e.comp, fadeOptions())
+        launch(e.comp, if (from != null) launchOptions(from) else launchOptions())
     }
 
     // ---- VoronoiView.Host --------------------------------------------------------------------
@@ -431,7 +436,7 @@ class MainActivity : Activity(), VoronoiView.Host {
         launchOverlay.setCell(poly, ctr.x, ctr.y, (a[0] - b[0]).toFloat(), (a[1] - b[1]).toFloat(),
             voronoi.cellColor(index), voronoi.iconBitmap(index), voronoi.iconBox(index))
         launchOverlay.animateTo(1f, store.animMs.toLong()) {
-            returning = launch(entry.comp, fadeOptions())
+            returning = launch(entry.comp, launchOptions())
             if (!returning) launchOverlay.animateTo(0f, store.animMs.toLong())
         }
     }

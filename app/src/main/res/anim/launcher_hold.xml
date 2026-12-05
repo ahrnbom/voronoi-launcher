@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- Keeps the launcher (showing the full-screen cell color) visible while the app fades in. -->
-<translate xmlns:android="http://schemas.android.com/apk/res/android"
-    android:duration="180"
-    android:fromYDelta="0"
-    android:toYDelta="0" />

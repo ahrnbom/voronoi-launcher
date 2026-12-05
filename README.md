@@ -93,8 +93,13 @@ binaries or services.
   listening while the launcher is in the background.
 - Open/close animation: the tapped cell is scaled about its centroid until it covers the screen
   while everything else fades to black, then the app fades in over that color. Its length
-  is set in settings (0 = off) and also follows the system's animation scale. Android draws the
-  closing app's own exit animation; the reverse animation plays as the launcher reappears.
+  is set in settings (0 = off) and also follows the system's animation scale.
+  - Opening: Android ignores custom animations for launches that start a new task, so the app is
+    launched with the classic "scale-up" option from a full-screen rectangle, which is just a
+    fade. Apps opened from the drawer grow out of their icon.
+  - Closing: going back home is animated by the system (including the predictive-back slide).
+    Only the system's own launcher can take that over, because it needs a permission reserved
+    for system apps. The reverse cell animation plays as the launcher reappears.
 - Opening notifications uses `StatusBarManager.expandNotificationsPanel()` via reflection. It's
   hidden but still allowed for apps, and other launchers use it the same way. If a future Android
   blocks it, you'll see a short message instead and can turn the gesture off.
