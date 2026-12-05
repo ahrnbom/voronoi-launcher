@@ -7,21 +7,55 @@ Designed to use very little resources, have a fun and unique look and still be u
 
 ## Build
 
-Open the folder in Android Studio (Ladybug or newer) and press Run. Then pick
-"Voronoi" as your home app (Settings → "Choose default home app" in the launcher, or the
-system's Default apps screen). The Gradle wrapper jar isn't included; Android Studio uses
-`gradle/wrapper/gradle-wrapper.properties` to fetch Gradle 8.9, or run `gradle wrapper` once.
+With the Android SDK installed (`ANDROID_HOME` set, or `sdk.dir` in `local.properties`) and JDK 17+:
+
+```sh
+./gradlew assembleDebug     # app/build/outputs/apk/debug/app-debug.apk
+./gradlew assembleRelease   # unsigned unless the signing variables below are set
+```
+
+Then pick "Voronoi" as your home app (Settings → "Choose default home app" in the launcher, or
+the system's Default apps screen). Android Studio works too: open the folder and press Run.
+
+Release signing reads `VORONOI_KEYSTORE` (path to the keystore), `VORONOI_KEYSTORE_PASSWORD`,
+`VORONOI_KEY_ALIAS` and `VORONOI_KEY_PASSWORD` from the environment.
+
+### CI
+
+`.github/workflows/build.yml` builds an APK on every push and pull request and uploads it as a
+workflow artifact. Pushing a `v*` tag also creates a GitHub release with the APK attached.
+It expects these repository secrets (without them it builds a debug APK):
+
+| Secret | Value |
+|---|---|
+| `KEYSTORE_BASE64` | `base64 -w0 release.jks` |
+| `KEYSTORE_PASSWORD` | keystore password |
+| `KEY_ALIAS` | key alias |
+| `KEY_PASSWORD` | key password |
+
+### F-Droid
+
+Everything needed for F-Droid's main repository is in place: MIT license, no dependencies
+besides the Android framework and the Kotlin stdlib, no network permission or tracking, the
+dependency-info blob is turned off, and store metadata lives in `fastlane/metadata/android/`.
+The one non-public API is opening the notification shade (see below); it uses no extra
+binaries or services.
 
 ## Using it
 
-- Tap a cell: open the app. Long-press a cell: edit layout, cell color, app info, remove.
-- **edit**: hold a cell for a moment, then drag. You are moving the cell's *core* (white dot);
+- Tap a cell: the cell grows to fill the screen and the app opens; coming back plays it in reverse.
+  Long-press a cell: edit layout, cell color, app info, remove.
+- **edit**: hold a cell for a moment, then drag. You are moving the cell's *core* (the dot);
   all cells re-tessellate live. A quick swipe still scrolls; dragging near the top/bottom edge
   auto-scrolls, and dragging below the last cell makes the surface longer.
   In edit mode the middle button becomes **+ widget**.
-- **apps**: 4-column grid. Long-press an icon and drag it onto the surface.
-- **settings**: label toggle and size, padding between cells, white/original icons,
-  per-app cell colors, version.
+- **apps**: 4-column grid with a search field. Double-tap **apps** to open it with the keyboard
+  up. The search ignores case and accents, and Enter opens the first match. Long-press an icon
+  and drag it onto the surface.
+- Swipe down while already at the top of the surface to open notifications.
+- **settings**: app names, padding between cells, white/original icons, animation length,
+  swipe-down for notifications, per-app cell colors (swatches or any hex), layout export/import,
+  version and a link to the source.
 
 ## Code map
 
@@ -30,7 +64,8 @@ system's Default apps screen). The Gradle wrapper jar isn't included; Android St
 | `Geo.kt` | Voronoi cells by half-plane clipping (O(n²)), centroid, largest inscribed rect |
 | `VoronoiView.kt` | Draws cells/icons, lays out widgets inside cells, edit-mode dragging, drop target |
 | `Model.kt` | `Item`, `Store` (SharedPreferences + JSON), `Apps` (icon whitening, color extraction) |
-| `MainActivity.kt` | Layout, bottom bar, app grid, widget binding, persistence glue |
+| `LaunchOverlay.kt` | The open/close animation layer |
+| `MainActivity.kt` | Layout, bottom bar, app grid + search, widget binding, layout import, persistence glue |
 | `SettingsActivity.kt`, `Ui.kt` | Settings page, squircle drawable, color picker |
 
 ## Behavior choices worth knowing
@@ -46,8 +81,19 @@ system's Default apps screen). The Gradle wrapper jar isn't included; Android St
 - White icons: the app's themed (monochrome) icon when it has one, otherwise a silhouette of the
   adaptive foreground, otherwise pixels whose brightness differs from the icon's background.
 - Battery: geometry is recomputed only when something moves, is added/removed or a setting
-  changes; scrolling just reuses the cached drawing. No animations, no wallpaper, widget host
-  stops listening while the launcher is in the background.
+  changes; scrolling just reuses the cached drawing, and layout/draw passes allocate nothing.
+  The only animation runs when opening/closing an app. No wallpaper, and the widget host stops
+  listening while the launcher is in the background.
+- Open/close animation: the tapped cell is scaled about its centroid until it covers the screen
+  while everything else fades to black, then the app fades in over that color. Its length
+  is set in settings (0 = off) and also follows the system's animation scale. Android draws the
+  closing app's own exit animation; the reverse animation plays as the launcher reappears.
+- Opening notifications uses `StatusBarManager.expandNotificationsPanel()` via reflection. It's
+  hidden but still allowed for apps, and other launchers use it the same way. If a future Android
+  blocks it, you'll see a short message instead and can turn the gesture off.
+- Layout files (JSON) hold cells, colors and settings. Widget ids only mean something to the
+  install that created them. On import, a widget is kept if its id still matches, re-bound if the
+  system allows that silently, and otherwise skipped with a note to add it again.
 
 ## License
 

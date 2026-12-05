@@ -1,0 +1,1 @@
+First release: Voronoi cell home screen, widgets, app grid, per-app colors, settings.

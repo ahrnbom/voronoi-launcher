@@ -4,18 +4,18 @@ import android.annotation.SuppressLint
 import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PointF
-import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Bundle
 import android.text.TextPaint
 import android.text.TextUtils
-import android.util.Size
 import android.util.SizeF
+import android.util.SparseLongArray
 import android.view.DragEvent
 import android.view.GestureDetector
 import android.view.HapticFeedbackConstants
@@ -30,8 +30,8 @@ const val DRAG_LABEL = "voronoi-app"
 private val ASPECTS = floatArrayOf(0.4f, 0.6f, 0.8f, 1f, 1.3f, 1.7f, 2.2f, 3f)
 
 /**
- * The home surface. Geometry is only recomputed in [refresh] (items moved/added/removed,
- * settings changed); plain redraws and scrolling reuse the cached paths.
+ * The home surface. Geometry, icon boxes and captions are only recomputed in [refresh]
+ * (items moved/added/removed, settings changed); layout and drawing allocate nothing.
  */
 @SuppressLint("ViewConstructor", "ClickableViewAccessibility")
 class VoronoiView(ctx: Context, private val host: Host) : ViewGroup(ctx) {
@@ -39,7 +39,7 @@ class VoronoiView(ctx: Context, private val host: Host) : ViewGroup(ctx) {
     interface Host {
         val items: List<Item>
         fun color(pkg: String): Int
-        fun onTap(item: Item, bounds: Rect)
+        fun onTap(index: Int)
         fun onLongPress(item: Item)
         fun onMoved()
         fun onDrop(comp: String, x: Float, y: Float)
@@ -53,25 +53,41 @@ class VoronoiView(ctx: Context, private val host: Host) : ViewGroup(ctx) {
     var labels = false
     var labelPx = 30f
     var whiteIcons = true
+    /** True while the current gesture started on a widget. */
+    var touchOnWidget = false; private set
 
     private val dp = resources.displayMetrics.density
     private var polys = emptyList<FloatArray>()
     private var paths = emptyList<Path>()
     private var centers = emptyList<PointF>()
-    private var inner = emptyList<RectF?>()    // icon square for apps, widget rect (null = too small)
+    private var inner = emptyList<RectF?>()        // widget rect (null = too small), icon square for apps
+    private var icons = arrayOfNulls<RectF>(0)     // where the icon is drawn, null = no icon
+    private var captions = arrayOfNulls<String>(0)
+    private var captionY = FloatArray(0)
     private var colors = IntArray(0)
-    private val reported = HashMap<Int, Size>()
+    private val reported = SparseLongArray()       // widget id -> last size sent (w << 32 | h)
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
     private val bmp = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val text = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE; textAlign = Paint.Align.CENTER; setShadowLayer(3 * dp, 0f, 0f, 0x66000000)
     }
-    private val tmp = RectF()
 
     init { setWillNotDraw(false) }
 
-    fun widgetView(id: Int) = (0 until childCount).map { getChildAt(it) }.firstOrNull { it.tag == id } as? AppWidgetHostView
+    fun widgetView(id: Int): AppWidgetHostView? {
+        for (i in 0 until childCount) if (getChildAt(i).tag == id) return getChildAt(i) as? AppWidgetHostView
+        return null
+    }
+
+    // Geometry of one cell, for the launch animation.
+    fun polygon(k: Int) = polys.getOrNull(k)
+    fun center(k: Int) = centers.getOrNull(k)
+    fun iconBox(k: Int) = icons.getOrNull(k)
+    fun cellColor(k: Int) = colors.getOrElse(k) { Color.BLACK }
+    fun iconBitmap(k: Int): Bitmap? = host.items.getOrNull(k)?.let { entry(it) }?.let { if (whiteIcons) it.white else it.original }
+
+    private fun entry(item: Item) = Apps.get(item.comp) ?: Apps.forPkg(item.pkg)
 
     private fun desiredHeight(w: Int) =
         max(minH.toFloat(), ((host.items.maxOfOrNull { it.y } ?: 0f) + 0.22f) * w).toInt()
@@ -80,8 +96,8 @@ class VoronoiView(ctx: Context, private val host: Host) : ViewGroup(ctx) {
 
     private fun compute() {
         val w = width; if (w == 0) return
-        val items = host.items
-        polys = Geo.cells(FloatArray(items.size) { items[it].x * w }, FloatArray(items.size) { items[it].y * w },
+        val items = host.items; val n = items.size
+        polys = Geo.cells(FloatArray(n) { items[it].x * w }, FloatArray(n) { items[it].y * w },
             w.toFloat(), desiredHeight(w).toFloat(), gap)
         paths = polys.map { p ->
             Path().apply {
@@ -90,9 +106,32 @@ class VoronoiView(ctx: Context, private val host: Host) : ViewGroup(ctx) {
         }
         centers = polys.map { Geo.centroid(it) }
         inner = items.indices.map { innerRect(it) }
-        colors = IntArray(items.size) { host.color(items[it].pkg) }
+        colors = IntArray(n) { host.color(items[it].pkg) }
+        icons = arrayOfNulls<RectF>(n); captions = arrayOfNulls<String>(n); captionY = FloatArray(n)
+        text.textSize = labelPx
+        for (k in 0 until n) layoutIcon(k)
         items.forEachIndexed { k, it ->
             if (it.widget) widgetView(it.widgetId)?.visibility = if (inner[k] != null) VISIBLE else GONE
+        }
+    }
+
+    /** Icon square (+ optional caption) centred on the cell's centroid. */
+    private fun layoutIcon(k: Int) {
+        val item = host.items[k]; val p = polys[k]; val ctr = centers[k]
+        if (p.size < 6) return
+        val e = entry(item)
+        val (side, label) = when {
+            !item.widget -> (inner[k]?.width() ?: return) to (if (labels) e?.label else null)
+            inner[k] == null -> Geo.innerRect(p, ctr.x, ctr.y, 1f).width() to "too small for widget"
+            else -> return
+        }
+        val ts = if (label != null) labelPx * 1.4f else 0f
+        val s = min(56 * dp, (side - ts) * 0.7f).coerceAtLeast(0f)
+        val top = ctr.y - (s + ts) / 2
+        icons[k] = RectF(ctr.x - s / 2, top, ctr.x + s / 2, top + s)
+        if (label != null) {
+            captions[k] = TextUtils.ellipsize(label, text, side, TextUtils.TruncateAt.END).toString()
+            captionY[k] = top + s + labelPx * 1.1f
         }
     }
 
@@ -119,19 +158,25 @@ class VoronoiView(ctx: Context, private val host: Host) : ViewGroup(ctx) {
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-        host.items.forEachIndexed { k, item ->
-            if (!item.widget) return@forEachIndexed
-            val v = widgetView(item.widgetId) ?: return@forEachIndexed
-            val rc = inner.getOrNull(k) ?: return@forEachIndexed
+        val items = host.items
+        for (k in items.indices) {
+            val item = items[k]
+            if (!item.widget) continue
+            val v = widgetView(item.widgetId) ?: continue
+            val rc = inner.getOrNull(k) ?: continue
             val w = rc.width().toInt(); val h = rc.height().toInt()
             v.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY))
             v.layout(rc.left.toInt(), rc.top.toInt(), rc.left.toInt() + w, rc.top.toInt() + h)
-            val size = Size(w, h)
-            if (dragIdx < 0 && reported[item.widgetId] != size) { // tell the widget its size (not while dragging)
-                reported[item.widgetId] = size
-                post { v.updateAppWidgetSize(Bundle(), listOf(SizeF(w / dp, h / dp))) }
-            }
+            if (dragIdx < 0) reportSize(v, item.widgetId, w, h) // not while dragging
         }
+    }
+
+    /** Tells a widget its size, only when it actually changed (the only allocation, and rare). */
+    private fun reportSize(v: AppWidgetHostView, id: Int, w: Int, h: Int) {
+        val packed = (w.toLong() shl 32) or h.toLong()
+        if (reported.get(id, -1L) == packed) return
+        reported.put(id, packed)
+        post { v.updateAppWidgetSize(Bundle(), listOf(SizeF(w / dp, h / dp))) }
     }
 
     override fun onDraw(c: Canvas) {
@@ -140,35 +185,24 @@ class VoronoiView(ctx: Context, private val host: Host) : ViewGroup(ctx) {
             if (k >= polys.size || polys[k].size < 6) continue
             fill.color = colors[k]; c.drawPath(paths[k], fill)
             if (k == dragIdx) { fill.color = 0x33FFFFFF; c.drawPath(paths[k], fill) }
-            val item = items[k]
-            val e = Apps.get(item.comp) ?: Apps.forPkg(item.pkg) ?: continue
-            val r = inner[k]
-            if (!item.widget && r != null) drawIcon(c, e, centers[k], r.width(), if (labels) e.label else null)
-            if (item.widget && r == null) {
-                val side = Geo.innerRect(polys[k], centers[k].x, centers[k].y, 1f).width()
-                drawIcon(c, e, centers[k], side, "too small for widget")
-            }
+            val box = icons[k] ?: continue
+            val e = entry(items[k]) ?: continue
+            c.drawBitmap(if (whiteIcons) e.white else e.original, null, box, bmp)
+            captions[k]?.let { c.drawText(it, box.centerX(), captionY[k], text) }
         }
     }
 
-    private fun drawIcon(c: Canvas, e: AppEntry, ctr: PointF, side: Float, label: String?) {
-        text.textSize = labelPx
-        val ts = if (label != null) labelPx * 1.4f else 0f
-        val s = min(56 * dp, (side - ts) * 0.7f).coerceAtLeast(0f)
-        val top = ctr.y - (s + ts) / 2
-        tmp.set(ctr.x - s / 2, top, ctr.x + s / 2, top + s)
-        c.drawBitmap(if (whiteIcons) e.white else e.original, null, tmp, bmp)
-        if (label != null) c.drawText(TextUtils.ellipsize(label, text, side, TextUtils.TruncateAt.END).toString(),
-            ctr.x, top + s + labelPx * 1.1f, text)
-    }
-
-    /** Core dots in edit mode are drawn above the widgets. */
+    /** Core markers in edit mode, drawn above the widgets: black ring, white disc, cell-colored center. */
     override fun dispatchDraw(c: Canvas) {
         super.dispatchDraw(c)
         if (!editMode) return
-        for (it in host.items) {
-            dot.color = Color.BLACK; c.drawCircle(it.x * width, it.y * width, 6 * dp, dot)
-            dot.color = Color.WHITE; c.drawCircle(it.x * width, it.y * width, 4 * dp, dot)
+        val items = host.items
+        for (k in items.indices) {
+            val x = items[k].x * width; val y = items[k].y * width
+            val s = if (k == dragIdx) 1.35f else 1f
+            dot.color = Color.BLACK; c.drawCircle(x, y, 12 * dp * s, dot)
+            dot.color = Color.WHITE; c.drawCircle(x, y, 9.5f * dp * s, dot)
+            dot.color = colors.getOrElse(k) { Color.BLACK }; c.drawCircle(x, y, 5 * dp * s, dot)
         }
     }
 
@@ -181,7 +215,7 @@ class VoronoiView(ctx: Context, private val host: Host) : ViewGroup(ctx) {
     private val gestures = GestureDetector(ctx, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent) = true
         override fun onSingleTapUp(e: MotionEvent): Boolean {
-            cellAt(e.x, e.y)?.let { k -> host.onTap(host.items[k], Rect().also { inner.getOrNull(k)?.roundOut(it) }) }
+            cellAt(e.x, e.y)?.let { host.onTap(it) }
             return true
         }
         override fun onLongPress(e: MotionEvent) {
@@ -191,9 +225,14 @@ class VoronoiView(ctx: Context, private val host: Host) : ViewGroup(ctx) {
 
     /** Swipes that start on a widget belong to the widget (so its lists etc. can scroll). */
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
-        if (!editMode && e.actionMasked == MotionEvent.ACTION_DOWN && (0 until childCount).map { getChildAt(it) }.any {
-                it.visibility == VISIBLE && e.x >= it.left && e.x < it.right && e.y >= it.top && e.y < it.bottom })
-            parent.requestDisallowInterceptTouchEvent(true)
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+            touchOnWidget = false
+            for (i in 0 until childCount) {
+                val v = getChildAt(i)
+                if (v.visibility == VISIBLE && e.x >= v.left && e.x < v.right && e.y >= v.top && e.y < v.bottom) touchOnWidget = true
+            }
+            if (!editMode && touchOnWidget) parent.requestDisallowInterceptTouchEvent(true)
+        }
         return super.dispatchTouchEvent(e)
     }
 

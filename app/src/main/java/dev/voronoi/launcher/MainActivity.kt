@@ -1,8 +1,10 @@
 package dev.voronoi.launcher
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.ActivityOptions
 import android.app.AlertDialog
+import android.app.StatusBarManager
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
@@ -12,19 +14,23 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.LauncherApps
 import android.graphics.Color
-import android.graphics.Rect
 import android.os.Bundle
 import android.os.Process
 import android.os.UserHandle
+import android.text.InputType
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
+import android.view.inputmethod.EditorInfo
 import android.widget.BaseAdapter
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.GridView
 import android.widget.ImageView
@@ -33,7 +39,10 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import android.window.OnBackInvokedDispatcher
+import java.text.Normalizer
 import kotlin.concurrent.thread
+import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.random.Random
 
 class MainActivity : Activity(), VoronoiView.Host {
@@ -42,7 +51,10 @@ class MainActivity : Activity(), VoronoiView.Host {
     private lateinit var store: Store
     private lateinit var voronoi: VoronoiView
     private lateinit var scroll: ScrollView
-    private lateinit var drawer: GridView
+    private lateinit var overlay: LaunchOverlay
+    private lateinit var drawer: LinearLayout
+    private lateinit var grid: GridView
+    private lateinit var search: EditText
     private lateinit var editBtn: TextView
     private lateinit var midBtn: TextView
     private lateinit var awm: AppWidgetManager
@@ -51,9 +63,16 @@ class MainActivity : Activity(), VoronoiView.Host {
     private var drawerApps = emptyList<AppEntry>()
     private var pendingWidget = -1
     private var dirty = true
+    private var reloadPending = false
+    private var returning = false        // a cell launched an app; play the reverse animation on return
+    private var appsTapAt = 0L           // for double-tapping "apps"
+    private var appsTapX = 0f
+    private var appsTapY = 0f
     private val dp: Float get() = resources.displayMetrics.density
 
-    private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, k -> if (k != "items") dirty = true }
+    private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, k ->
+        if (k == Store.IMPORTED) reloadPending = true else if (k != "items") dirty = true
+    }
 
     private val appsChanged = object : LauncherApps.Callback() {
         override fun onPackageRemoved(p: String, u: UserHandle) = loadApps()
@@ -79,7 +98,15 @@ class MainActivity : Activity(), VoronoiView.Host {
 
     override fun onStart() { super.onStart(); widgetHost.startListening() }
     override fun onStop() { super.onStop(); widgetHost.stopListening() }
-    override fun onResume() { super.onResume(); if (dirty) applySettings() }
+
+    override fun onResume() {
+        super.onResume()
+        if (reloadPending) reloadLayout() else if (dirty) applySettings()
+        if (returning) {
+            returning = false
+            overlay.animateTo(0f, store.animMs.toLong())
+        } else overlay.clear()
+    }
 
     override fun onDestroy() {
         launcherApps.unregisterCallback(appsChanged)
@@ -104,11 +131,16 @@ class MainActivity : Activity(), VoronoiView.Host {
 
     // ---- UI ----------------------------------------------------------------------------------
 
+    @SuppressLint("ClickableViewAccessibility")
     private fun buildUi() {
         val px = { v: Float -> (v * dp).toInt() }
         voronoi = VoronoiView(this, this)
         editBtn = button("edit") { setEdit(!voronoi.editMode) }
         midBtn = button("apps") { if (voronoi.editMode) pickWidget() else showDrawer(true) }
+        midBtn.setOnTouchListener { _, e ->
+            if (e.actionMasked == MotionEvent.ACTION_UP) { appsTapAt = e.eventTime; appsTapX = e.rawX; appsTapY = e.rawY }
+            false
+        }
         val settingsBtn = button("settings") { startActivity(Intent(this, SettingsActivity::class.java)) }
         val bar = LinearLayout(this).apply {
             for (b in listOf(editBtn, midBtn, settingsBtn))
@@ -119,20 +151,18 @@ class MainActivity : Activity(), VoronoiView.Host {
             addView(voronoi, MATCH_PARENT, WRAP_CONTENT)
             addView(bar, MATCH_PARENT, WRAP_CONTENT)
         }
-        scroll = ScrollView(this).apply {
+        scroll = PullScroll().apply {
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
             addView(column)
         }
         voronoi.scroller = scroll
 
-        drawer = GridView(this).apply {
+        grid = GridView(this).apply {
             numColumns = 4
-            visibility = View.GONE
             isVerticalScrollBarEnabled = false
-            setBackgroundColor(Color.BLACK)
             adapter = drawerAdapter
-            setOnItemClickListener { _, _, i, _ -> showDrawer(false); launch(drawerApps[i].comp, null) }
+            setOnItemClickListener { _, _, i, _ -> launchFromDrawer(drawerApps[i]) }
             setOnItemLongClickListener { _, v, i, _ ->
                 val icon = (v as ViewGroup).getChildAt(0)
                 icon.startDragAndDrop(ClipData.newPlainText(DRAG_LABEL, drawerApps[i].comp), View.DragShadowBuilder(icon), null, 0)
@@ -140,13 +170,39 @@ class MainActivity : Activity(), VoronoiView.Host {
                 true
             }
         }
+        search = EditText(this).apply {
+            hint = "Search apps"
+            setTextColor(Color.WHITE)
+            setHintTextColor(0x99FFFFFF.toInt())
+            textSize = 16f
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = EditorInfo.IME_ACTION_GO
+            background = Squircle(stroke = Color.WHITE, strokeWidth = 1.2f * dp, corner = 0.45f)
+            setPadding(px(16f), px(12f), px(16f), px(12f))
+            doAfterTextChanged { filterApps() }
+            setOnEditorActionListener { _, _, _ -> drawerApps.firstOrNull()?.let { launchFromDrawer(it) }; true }
+        }
+        drawer = DoubleTapDrawer().apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            isClickable = true // don't let touches fall through to the cells underneath
+            setBackgroundColor(Color.BLACK)
+            addView(grid, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            addView(search, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { setMargins(px(8f), px(8f), px(8f), px(12f)) })
+        }
+        overlay = LaunchOverlay(this)
 
-        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK); addView(scroll); addView(drawer) }
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            addView(scroll); addView(drawer); addView(overlay)
+        }
         root.setOnApplyWindowInsetsListener { _, ins ->
             val s = ins.getInsets(WindowInsets.Type.systemBars())
+            val ime = ins.getInsets(WindowInsets.Type.ime())
             scroll.setPadding(0, s.top + px(4f), 0, 0)          // the black strip under the status bar
             bar.setPadding(px(8f), px(28f), px(8f), s.bottom + px(28f))
-            drawer.setPadding(px(8f), s.top + px(16f), px(8f), s.bottom)
+            drawer.setPadding(px(8f), s.top + px(16f), px(8f), maxOf(s.bottom, ime.bottom))
             ins
         }
         // The cells fill at least the visible area above the button bar.
@@ -155,6 +211,58 @@ class MainActivity : Activity(), VoronoiView.Host {
             if (m != voronoi.minH) { voronoi.minH = m; voronoi.post { voronoi.refresh() } }
         }
         setContentView(root)
+    }
+
+    /** ScrollView that opens the notification shade when pulled down while already at the top. */
+    private inner class PullScroll : ScrollView(this@MainActivity) {
+        private var x0 = 0f
+        private var y0 = 0f
+        private var armed = false
+
+        override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+            val handled = super.dispatchTouchEvent(e)
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    x0 = e.x; y0 = e.y
+                    armed = store.pullDown && scrollY == 0 && !voronoi.editMode && !voronoi.touchOnWidget && !overlay.busy
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dy = e.y - y0
+                    if (armed && scrollY == 0 && dy > 48 * dp && abs(e.x - x0) < dy / 2) { armed = false; expandNotifications() }
+                }
+                MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> armed = false
+            }
+            return handled
+        }
+    }
+
+    /**
+     * There's no public API for this; StatusBarManager.expandNotificationsPanel() is a hidden
+     * (greylisted, still allowed) method that most third-party launchers call the same way.
+     */
+    private fun expandNotifications() {
+        try {
+            val sbm = getSystemService(StatusBarManager::class.java)
+            StatusBarManager::class.java.getMethod("expandNotificationsPanel").invoke(sbm)
+        } catch (e: Exception) {
+            Toast.makeText(this, "Couldn't open notifications on this device", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** The drawer opens on the first tap of "apps"; a quick second tap in the same spot focuses search. */
+    private inner class DoubleTapDrawer : LinearLayout(this@MainActivity) {
+        private var swallow = false
+
+        override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+                val slop = ViewConfiguration.get(context).scaledDoubleTapSlop
+                swallow = e.eventTime - appsTapAt < ViewConfiguration.getDoubleTapTimeout() &&
+                    hypot(e.rawX - appsTapX, e.rawY - appsTapY) < slop
+                if (swallow) { appsTapAt = 0; focusSearch() }
+            }
+            if (swallow) return true
+            return super.dispatchTouchEvent(e)
+        }
     }
 
     private fun button(label: String, onClick: () -> Unit) = TextView(this).apply {
@@ -193,7 +301,35 @@ class MainActivity : Activity(), VoronoiView.Host {
         }
     }
 
-    private fun showDrawer(on: Boolean) { drawer.visibility = if (on) View.VISIBLE else View.GONE }
+    private fun normalize(s: CharSequence) =
+        Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "").lowercase()
+
+    /** Case- and accent-insensitive substring match; names starting with the query come first. */
+    private fun filterApps() {
+        val q = normalize(search.text.trim())
+        drawerApps = if (q.isEmpty()) Apps.list else Apps.list
+            .map { it to normalize(it.label) }
+            .filter { q in it.second }
+            .sortedBy { !it.second.startsWith(q) }
+            .map { it.first }
+        drawerAdapter.notifyDataSetChanged()
+        grid.setSelection(0)
+    }
+
+    private fun focusSearch() {
+        search.requestFocus()
+        search.windowInsetsController?.show(WindowInsets.Type.ime())
+    }
+
+    private fun showDrawer(on: Boolean) {
+        if (on == (drawer.visibility == View.VISIBLE)) return
+        drawer.visibility = if (on) View.VISIBLE else View.GONE
+        if (!on) {
+            search.windowInsetsController?.hide(WindowInsets.Type.ime())
+            search.clearFocus()
+            search.text.clear()
+        }
+    }
 
     private fun setEdit(on: Boolean) {
         if (voronoi.editMode == on) return
@@ -221,8 +357,8 @@ class MainActivity : Activity(), VoronoiView.Host {
             Apps.load(applicationContext)
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
-                drawerApps = Apps.list
                 if (store.firstRun && items.isEmpty()) seed()
+                filterApps()
                 prune()
                 applySettings()
             }
@@ -256,23 +392,48 @@ class MainActivity : Activity(), VoronoiView.Host {
         voronoi.refresh()
     }
 
-    private fun launch(comp: String, opts: Bundle?) {
-        val cn = ComponentName.unflattenFromString(comp) ?: return
-        try {
+    /** Returns false if the app couldn't be started. */
+    private fun launch(comp: String, opts: Bundle?): Boolean {
+        val cn = ComponentName.unflattenFromString(comp) ?: return false
+        return try {
             launcherApps.startMainActivity(cn, Process.myUserHandle(), null, opts)
+            true
         } catch (e: Exception) {
             Toast.makeText(this, "Can't open this app", Toast.LENGTH_SHORT).show()
+            false
         }
+    }
+
+    /** The app fades in over whatever the launcher shows (instead of the default sideways slide). */
+    private fun fadeOptions() = if (store.animMs > 0)
+        ActivityOptions.makeCustomAnimation(this, R.anim.app_enter, R.anim.launcher_hold).toBundle()
+    else ActivityOptions.makeCustomAnimation(this, 0, 0).toBundle()
+
+    private fun launchFromDrawer(e: AppEntry) {
+        showDrawer(false)
+        launch(e.comp, fadeOptions())
     }
 
     // ---- VoronoiView.Host --------------------------------------------------------------------
 
     override fun color(pkg: String) = Apps.color(store, pkg)
 
-    override fun onTap(item: Item, bounds: Rect) {
-        val entry = if (item.widget) Apps.forPkg(item.pkg) else Apps.get(item.comp) ?: Apps.forPkg(item.pkg)
-        val opts = ActivityOptions.makeScaleUpAnimation(voronoi, bounds.left, bounds.top, bounds.width(), bounds.height()).toBundle()
-        entry?.let { launch(it.comp, opts) }
+    override fun onTap(index: Int) {
+        if (overlay.busy) return
+        val item = items[index]
+        val entry = (if (item.widget) Apps.forPkg(item.pkg) else Apps.get(item.comp) ?: Apps.forPkg(item.pkg)) ?: return
+        val poly = voronoi.polygon(index) ?: return
+        val ctr = voronoi.center(index) ?: return
+        if (poly.size < 6) return
+        // VoronoiView -> overlay coordinates (both measured in the window).
+        val a = IntArray(2); val b = IntArray(2)
+        voronoi.getLocationInWindow(a); overlay.getLocationInWindow(b)
+        overlay.setCell(poly, ctr.x, ctr.y, (a[0] - b[0]).toFloat(), (a[1] - b[1]).toFloat(),
+            voronoi.cellColor(index), voronoi.iconBitmap(index), voronoi.iconBox(index))
+        overlay.animateTo(1f, store.animMs.toLong()) {
+            returning = launch(entry.comp, fadeOptions())
+            if (!returning) overlay.animateTo(0f, store.animMs.toLong())
+        }
     }
 
     override fun onLongPress(item: Item) {
@@ -299,6 +460,45 @@ class MainActivity : Activity(), VoronoiView.Host {
         items += Item(false, comp, -1, x / w + Random.nextFloat() * 1e-3f, y / w)
         store.save(items)
         voronoi.refresh()
+    }
+
+    // ---- imported layouts --------------------------------------------------------------------
+
+    /**
+     * Swap in a layout written by Settings → Import. Widget ids only mean something to this
+     * install, so a widget is kept if its id still points at the same provider, re-bound if the
+     * system lets us do that silently, and skipped otherwise.
+     */
+    private fun reloadLayout() {
+        reloadPending = false
+        setEdit(false)
+        val oldIds = items.filter { it.widget }.map { it.widgetId }.toSet()
+        oldIds.forEach { id -> voronoi.widgetView(id)?.let { voronoi.removeView(it) } }
+        items.clear()
+        items += store.items()
+        var skipped = 0
+        items.removeAll { item ->
+            if (!item.widget) return@removeAll false
+            val cn = ComponentName.unflattenFromString(item.comp)
+            val sameWidget = item.widgetId in oldIds && cn != null && awm.getAppWidgetInfo(item.widgetId)?.provider == cn
+            val ok = (sameWidget || rebind(item, cn)) && attachWidget(item)
+            if (!ok) skipped++
+            !ok
+        }
+        val keep = items.filter { it.widget }.map { it.widgetId }.toSet()
+        (oldIds - keep).forEach { widgetHost.deleteAppWidgetId(it) }
+        store.save(items)
+        prune()
+        applySettings()
+        if (skipped > 0) Toast.makeText(this, "Layout imported. Add $skipped widget(s) again with edit → + widget", Toast.LENGTH_LONG).show()
+    }
+
+    private fun rebind(item: Item, cn: ComponentName?): Boolean {
+        if (cn == null) return false
+        val id = widgetHost.allocateAppWidgetId()
+        if (awm.bindAppWidgetIdIfAllowed(id, cn)) { item.widgetId = id; return true }
+        widgetHost.deleteAppWidgetId(id)
+        return false
     }
 
     // ---- widgets -----------------------------------------------------------------------------

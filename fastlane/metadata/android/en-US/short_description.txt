@@ -1,0 +1,1 @@
+A home screen where every app and widget owns one Voronoi cell

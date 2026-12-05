@@ -1,0 +1,14 @@
+Voronoi Launcher is a minimal home screen built from colored Voronoi cells. Every app and widget owns one cell; to make a cell bigger, move its neighbours' cores away from it.
+
+<ul>
+<li>Full widget support, including scrolling inside widgets</li>
+<li>Cell colors taken from each app's icon, or chosen by you (any hex color)</li>
+<li>White, minimal icons centred in each cell</li>
+<li>Vertical scrolling surface with edit, apps and settings buttons</li>
+<li>App drawer with search; double-tap "apps" to start typing</li>
+<li>Cells grow to fill the screen when an app opens</li>
+<li>Swipe down at the top to open notifications</li>
+<li>Export and import layouts as JSON</li>
+</ul>
+
+Designed to use very little battery: nothing animates on its own and the layout is only recomputed when something moves. No internet permission, no tracking, no dependencies besides the Android framework.

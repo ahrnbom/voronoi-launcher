@@ -1,0 +1,6 @@
+* Cells grow to fill the screen when opening an app, and shrink back on return (adjustable or off)
+* App drawer search; double-tap "apps" to search right away
+* More colors, plus any hex color
+* Swipe down at the top to open notifications (optional)
+* Export and import layouts
+* Bigger, clearer cores in edit mode

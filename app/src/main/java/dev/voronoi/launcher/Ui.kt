@@ -10,12 +10,21 @@ import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.PointF
 import android.graphics.Rect
+import android.graphics.Typeface
 import android.graphics.drawable.Drawable
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.widget.FrameLayout
+import android.view.inputmethod.EditorInfo
+import android.widget.Button
+import android.widget.EditText
 import android.widget.GridLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -61,28 +70,74 @@ class Squircle(
 }
 
 private val PALETTE = listOf(
-    "FFA65F", "FF8A65", "FFC857", "FDB45A", "E56B6F", "FF6F69",
-    "C0505A", "9B1B30", "B04A5A", "7B2D4B", "5B2245", "3A1838",
-    "2B1B35", "1B1B2F", "1D2E7A", "2A4D9B", "3D7EA6", "14967F",
-    "1E7A2A", "5C8D3A", "6E6262", "424242", "8D6E63", "6A4C93",
+    // strong
+    "E53935", "D81B60", "F50057", "C2185B", "8E24AA", "5E35B1",
+    "3949AB", "1E88E5", "039BE5", "00ACC1", "00897B", "43A047",
+    "7CB342", "C0CA33", "FDD835", "FFB300", "FB8C00", "F4511E",
+    // warm, like the defaults
+    "FF7043", "FFA65F", "FFC857", "FDB45A", "E56B6F", "FF6F69",
+    // deep and muted
+    "C0505A", "9B1B30", "7B2D4B", "3A1838", "1D2E7A", "14967F",
+    "1E7A2A", "6D4C41", "6E6262", "455A64", "263238", "1B1B2F",
 ).map { Color.parseColor("#$it") }
 
-/** Pick a custom cell color for a package, or go back to automatic. */
+private val HEX = Regex("#?[0-9a-fA-F]{6}")
+
+/** Pick a custom cell color for a package (swatch or any hex), or go back to automatic. */
 fun colorDialog(ctx: Context, store: Store, pkg: String, done: () -> Unit) {
     val dp = ctx.resources.displayMetrics.density
     val m = (4 * dp).toInt()
     lateinit var dialog: AlertDialog
+    fun pick(c: Int) { store.setCustomColor(pkg, c); dialog.dismiss(); done() }
+
     val grid = GridLayout(ctx).apply { columnCount = 6 }
     for (c in PALETTE) grid.addView(View(ctx).apply {
         background = Squircle(c)
-        setOnClickListener { store.setCustomColor(pkg, c); dialog.dismiss(); done() }
+        setOnClickListener { pick(c) }
     }, GridLayout.LayoutParams().apply { width = (40 * dp).toInt(); height = width; setMargins(m, m, m, m) })
-    val frame = FrameLayout(ctx).apply {
-        setPadding(0, 4 * m, 0, 0)
-        addView(grid, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER_HORIZONTAL))
+
+    val current = Apps.color(store, pkg)
+    val preview = View(ctx).apply { background = Squircle(current) }
+    val use = Button(ctx).apply { text = "Use" }
+    val field = EditText(ctx).apply {
+        setText(Store.hex(current))
+        hint = "#RRGGBB"
+        isSingleLine = true
+        typeface = Typeface.MONOSPACE
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+        imeOptions = EditorInfo.IME_ACTION_DONE
+        doAfterTextChanged { t ->
+            val ok = HEX.matches(t.trim())
+            use.isEnabled = ok
+            if (ok) preview.background = Squircle(Color.parseColor("#" + t.trim().removePrefix("#")))
+        }
     }
-    dialog = AlertDialog.Builder(ctx).setTitle("Cell color").setView(frame)
+    fun useField() { val t = field.text.trim(); if (HEX.matches(t)) pick(Color.parseColor("#" + t.removePrefix("#"))) }
+    use.setOnClickListener { useField() }
+    field.setOnEditorActionListener { _, _, _ -> useField(); true }
+
+    val hexRow = LinearLayout(ctx).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(m, 3 * m, m, 0)
+        addView(preview, (32 * dp).toInt(), (32 * dp).toInt())
+        addView(field, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = 3 * m })
+        addView(use)
+    }
+    val column = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(4 * m, 4 * m, 4 * m, 0)
+        addView(grid, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        addView(hexRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+    }
+    dialog = AlertDialog.Builder(ctx).setTitle("Cell color").setView(ScrollView(ctx).apply { addView(column) })
         .setNeutralButton("Automatic") { _, _ -> store.setCustomColor(pkg, null); done() }
         .setNegativeButton("Cancel", null)
         .show()
 }
+
+/** Minimal stand-in for androidx's doAfterTextChanged. */
+fun EditText.doAfterTextChanged(f: (CharSequence) -> Unit) = addTextChangedListener(object : TextWatcher {
+    override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+    override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+    override fun afterTextChanged(s: Editable?) { f(s ?: "") }
+})

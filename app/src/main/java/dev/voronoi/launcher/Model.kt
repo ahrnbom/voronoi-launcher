@@ -18,7 +18,7 @@ import kotlin.math.abs
 import kotlin.random.Random
 
 /** One cell on the home surface. Core position (x, y) is in units of screen width. */
-class Item(val widget: Boolean, val comp: String, val widgetId: Int, var x: Float, var y: Float) {
+class Item(val widget: Boolean, val comp: String, var widgetId: Int, var x: Float, var y: Float) {
     val pkg get() = comp.substringBefore('/')
 }
 
@@ -37,6 +37,15 @@ class Store(ctx: Context) {
     var whiteIcons: Boolean
         get() = prefs.getBoolean("white", true)
         set(v) = prefs.edit().putBoolean("white", v).apply()
+
+    /** Launch/return animation length; 0 = off. */
+    var animMs: Int
+        get() = prefs.getInt("anim", 300)
+        set(v) = prefs.edit().putInt("anim", v).apply()
+    /** Swipe down while at the top of the surface opens the notification shade. */
+    var pullDown: Boolean
+        get() = prefs.getBoolean("pullDown", true)
+        set(v) = prefs.edit().putBoolean("pullDown", v).apply()
 
     fun customColor(pkg: String): Int? = if (prefs.contains("c:$pkg")) prefs.getInt("c:$pkg", 0) else null
     fun setCustomColor(pkg: String, c: Int?) {
@@ -61,6 +70,51 @@ class Store(ctx: Context) {
                 .put("x", it.x.toDouble()).put("y", it.y.toDouble()))
         }
         prefs.edit().putString("items", a.toString()).apply()
+    }
+
+    // ---- layout files ----------------------------------------------------------------------
+
+    private val boolKeys = listOf("labels", "white", "pullDown")
+    private val intKeys = listOf("labelSp", "gap", "anim")
+
+    /** Cells, custom colors and settings as human-readable JSON. */
+    fun exportJson(): String {
+        val colors = JSONObject()
+        prefs.all.forEach { (k, v) -> if (k.startsWith("c:") && v is Int) colors.put(k.drop(2), hex(v)) }
+        val settings = JSONObject()
+        boolKeys.forEach { if (prefs.contains(it)) settings.put(it, prefs.getBoolean(it, false)) }
+        intKeys.forEach { if (prefs.contains(it)) settings.put(it, prefs.getInt(it, 0)) }
+        return JSONObject()
+            .put("format", FORMAT).put("version", 1)
+            .put("items", JSONArray(prefs.getString("items", "[]")))
+            .put("colors", colors).put("settings", settings)
+            .toString(2)
+    }
+
+    /** Replaces the layout. Throws on anything that isn't a valid layout file; then nothing changes. */
+    fun importJson(json: String) {
+        val o = JSONObject(json)
+        require(o.optString("format") == FORMAT) { "not a layout file" }
+        val items = o.getJSONArray("items")
+        for (i in 0 until items.length()) items.getJSONObject(i).run { getBoolean("w"); getString("c"); getDouble("x"); getDouble("y") }
+        val colors = o.optJSONObject("colors") ?: JSONObject()
+        val parsed = colors.keys().asSequence().associateWith { Color.parseColor(colors.getString(it)) }
+        val settings = o.optJSONObject("settings") ?: JSONObject()
+
+        val e = prefs.edit()
+        prefs.all.keys.filter { it.startsWith("c:") }.forEach { e.remove(it) }
+        parsed.forEach { (pkg, c) -> e.putInt("c:$pkg", c) }
+        boolKeys.forEach { if (settings.has(it)) e.putBoolean(it, settings.getBoolean(it)) }
+        intKeys.forEach { if (settings.has(it)) e.putInt(it, settings.getInt(it)) }
+        e.putString("items", items.toString())
+        e.putLong(IMPORTED, System.currentTimeMillis()) // MainActivity listens for this key
+        e.apply()
+    }
+
+    companion object {
+        const val FORMAT = "voronoi-launcher-layout"
+        const val IMPORTED = "imported"
+        fun hex(c: Int) = String.format("#%06X", c and 0xFFFFFF)
     }
 }
 
