@@ -51,7 +51,7 @@ class MainActivity : Activity(), VoronoiView.Host {
     private lateinit var store: Store
     private lateinit var voronoi: VoronoiView
     private lateinit var scroll: ScrollView
-    private lateinit var overlay: LaunchOverlay
+    private lateinit var launchOverlay: LaunchOverlay
     private lateinit var drawer: LinearLayout
     private lateinit var grid: GridView
     private lateinit var search: EditText
@@ -104,8 +104,8 @@ class MainActivity : Activity(), VoronoiView.Host {
         if (reloadPending) reloadLayout() else if (dirty) applySettings()
         if (returning) {
             returning = false
-            overlay.animateTo(0f, store.animMs.toLong())
-        } else overlay.clear()
+            launchOverlay.animateTo(0f, store.animMs.toLong())
+        } else launchOverlay.clear()
     }
 
     override fun onDestroy() {
@@ -191,11 +191,11 @@ class MainActivity : Activity(), VoronoiView.Host {
             addView(grid, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             addView(search, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { setMargins(px(8f), px(8f), px(8f), px(12f)) })
         }
-        overlay = LaunchOverlay(this)
+        launchOverlay = LaunchOverlay(this)
 
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
-            addView(scroll); addView(drawer); addView(overlay)
+            addView(scroll); addView(drawer); addView(launchOverlay)
         }
         root.setOnApplyWindowInsetsListener { _, ins ->
             val s = ins.getInsets(WindowInsets.Type.systemBars())
@@ -224,7 +224,7 @@ class MainActivity : Activity(), VoronoiView.Host {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     x0 = e.x; y0 = e.y
-                    armed = store.pullDown && scrollY == 0 && !voronoi.editMode && !voronoi.touchOnWidget && !overlay.busy
+                    armed = store.pullDown && scrollY == 0 && !voronoi.editMode && !voronoi.touchOnWidget && !launchOverlay.busy
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dy = e.y - y0
@@ -258,7 +258,7 @@ class MainActivity : Activity(), VoronoiView.Host {
                 val slop = ViewConfiguration.get(context).scaledDoubleTapSlop
                 swallow = e.eventTime - appsTapAt < ViewConfiguration.getDoubleTapTimeout() &&
                     hypot(e.rawX - appsTapX, e.rawY - appsTapY) < slop
-                if (swallow) { appsTapAt = 0; focusSearch() }
+                if (swallow) { appsTapAt = 0; focusSearchField() }
             }
             if (swallow) return true
             return super.dispatchTouchEvent(e)
@@ -316,7 +316,7 @@ class MainActivity : Activity(), VoronoiView.Host {
         grid.setSelection(0)
     }
 
-    private fun focusSearch() {
+    private fun focusSearchField() {
         search.requestFocus()
         search.windowInsetsController?.show(WindowInsets.Type.ime())
     }
@@ -419,20 +419,20 @@ class MainActivity : Activity(), VoronoiView.Host {
     override fun color(pkg: String) = Apps.color(store, pkg)
 
     override fun onTap(index: Int) {
-        if (overlay.busy) return
+        if (launchOverlay.busy) return
         val item = items[index]
         val entry = (if (item.widget) Apps.forPkg(item.pkg) else Apps.get(item.comp) ?: Apps.forPkg(item.pkg)) ?: return
         val poly = voronoi.polygon(index) ?: return
         val ctr = voronoi.center(index) ?: return
         if (poly.size < 6) return
-        // VoronoiView -> overlay coordinates (both measured in the window).
+        // VoronoiView -> launchOverlay coordinates (both measured in the window).
         val a = IntArray(2); val b = IntArray(2)
-        voronoi.getLocationInWindow(a); overlay.getLocationInWindow(b)
-        overlay.setCell(poly, ctr.x, ctr.y, (a[0] - b[0]).toFloat(), (a[1] - b[1]).toFloat(),
+        voronoi.getLocationInWindow(a); launchOverlay.getLocationInWindow(b)
+        launchOverlay.setCell(poly, ctr.x, ctr.y, (a[0] - b[0]).toFloat(), (a[1] - b[1]).toFloat(),
             voronoi.cellColor(index), voronoi.iconBitmap(index), voronoi.iconBox(index))
-        overlay.animateTo(1f, store.animMs.toLong()) {
+        launchOverlay.animateTo(1f, store.animMs.toLong()) {
             returning = launch(entry.comp, fadeOptions())
-            if (!returning) overlay.animateTo(0f, store.animMs.toLong())
+            if (!returning) launchOverlay.animateTo(0f, store.animMs.toLong())
         }
     }
 

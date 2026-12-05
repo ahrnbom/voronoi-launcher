@@ -27,7 +27,7 @@ import kotlin.math.pow
 class LaunchOverlay(ctx: Context) : View(ctx) {
     private val cell = Path()
     private val shown = Path()
-    private val matrix = Matrix()
+    private val scaler = Matrix()
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val bmp = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val iconBox = RectF()
@@ -101,8 +101,8 @@ class LaunchOverlay(ctx: Context) : View(ctx) {
         c.drawARGB((255 * min(1f, t * 1.6f)).toInt(), 0, 0, 0)          // others fade to black
         val e = t * t * (3 - 2 * t)                                       // smoothstep
         val s = maxScale.pow(e)                                           // geometric growth reads as steady zoom
-        matrix.setScale(s, s, cx, cy)
-        cell.transform(matrix, shown)
+        scaler.setScale(s, s, cx, cy)
+        cell.transform(scaler, shown)
         c.drawPath(shown, fill)
         icon?.let { c.drawBitmap(it, null, iconBox, bmp) }
     }

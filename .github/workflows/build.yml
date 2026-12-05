@@ -15,7 +15,13 @@ jobs:
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout can't fetch from SHA-256 repositories (it always creates a SHA-1 repo),
+      # so clone with plain git, which picks up the remote's object format by itself.
+      - name: Check out
+        run: |
+          git clone --no-checkout --depth 1 --no-tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+          git fetch --depth 1 --no-tags origin "$GITHUB_REF"
+          git checkout --detach FETCH_HEAD
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -38,7 +44,13 @@ jobs:
     permissions:
       contents: write # to create GitHub releases
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout can't fetch from SHA-256 repositories (it always creates a SHA-1 repo),
+      # so clone with plain git, which picks up the remote's object format by itself.
+      - name: Check out
+        run: |
+          git clone --no-checkout --depth 1 --no-tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+          git fetch --depth 1 --no-tags origin "$GITHUB_REF"
+          git checkout --detach FETCH_HEAD
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
