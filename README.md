@@ -22,9 +22,16 @@ Release signing reads `VORONOI_KEYSTORE` (path to the keystore), `VORONOI_KEYSTO
 
 ### CI
 
-`.github/workflows/build.yml` builds an APK on every push and pull request and uploads it as a
-workflow artifact. Pushing a `v*` tag also creates a GitHub release with the APK attached.
-It expects these repository secrets (without them it builds a debug APK):
+`.github/workflows/build.yml` has two jobs:
+
+- **Pull requests and manual runs:** an unsigned debug APK, uploaded as a workflow artifact.
+  No secrets are involved.
+- **Pushes to `main`:** a signed release APK. When `versionName` in `app/build.gradle.kts`
+  has no GitHub release yet, a `v<versionName>` release is created with the APK attached.
+
+The signing secrets go in an environment named `release` (Settings → Environments), not in
+repository secrets. Under "Deployment branches and tags", allow only `main`; then no other
+branch or pull request can read the key, even with an edited workflow file.
 
 | Secret | Value |
 |---|---|
