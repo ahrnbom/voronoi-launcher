@@ -144,6 +144,7 @@ enum class IconStyle(val label: String) {
     PEEL("Logo on a plate"),
     PEEL_FULL("Logo on the background"),
     SILHOUETTE("Silhouette"),
+    CUTOUT("Cut-out details"),
     BRIGHTNESS("Light/dark split"),
     ORIGINAL("Original colors"),
 }
@@ -199,6 +200,7 @@ object Apps {
         IconStyle.PEEL -> IconMath.peel(pixels(layer(d, size)), size).alpha?.let { white(it, size) }
         IconStyle.PEEL_FULL -> IconMath.peel(pixels(full(d, size)), size).alpha?.let { white(it, size) }
         IconStyle.SILHOUETTE -> tint(layer(d, size))
+        IconStyle.CUTOUT -> IconMath.cutout(pixels(layer(d, size)))?.let { white(it, size) }
         IconStyle.BRIGHTNESS -> IconMath.brightness(pixels(full(d, size)))?.let { white(it, size) }
         IconStyle.ORIGINAL -> render(d, size)
     }
@@ -207,7 +209,8 @@ object Apps {
      * Automatic choice, with a short explanation of why (shown in the icon style picker):
      * 1. themed (monochrome) layer, unless it's just a solid shape;
      * 2. peel plates in the foreground (adaptive) or the whole icon (legacy);
-     * 3. silhouette of a mostly transparent foreground, unless it's just a solid shape;
+     * 3. silhouette of a mostly transparent foreground, unless it's just a solid shape
+     *    (a box-like silhouette with details inside gets those details cut out);
      * 4. peel the full icon, background layer included;
      * 5. split by brightness.
      */
@@ -225,7 +228,11 @@ object Apps {
         peeled.alpha?.let { return white(it, size) to "logo on a plate: ${peeled.note}" }
         notes += "$fg: ${peeled.note}"
         val sil = IconMath.silhouette(layerPx)
-        if (IconMath.opaqueFraction(layerPx) < 0.6f && !IconMath.isBlob(sil, size)) return white(sil, size) to "silhouette"
+        if (IconMath.opaqueFraction(layerPx) < 0.6f && !IconMath.isBlob(sil, size)) {
+            // A blank box (like a card) usually has its meaning drawn inside it: cut that out.
+            if (IconMath.isBoxy(sil, size)) IconMath.cutout(layerPx)?.let { return white(it, size) to "box-like shape with details cut out" }
+            return white(sil, size) to "silhouette"
+        }
         notes += "$fg silhouette is a solid shape"
         val fullPx = if (ad != null) pixels(full(d, size)) else layerPx
         if (ad != null) {

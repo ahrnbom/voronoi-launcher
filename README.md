@@ -53,7 +53,7 @@ binaries or services.
 - Tap a cell: the cell grows to fill the screen and the app opens; coming back plays it in reverse.
   Long-press a cell: edit layout, cell color, icon style, app info, remove.
 - **Icon style…** shows the app's icon made white in every available way (themed icon, logo on a
-  plate, logo on the background, silhouette, light/dark split, original colors) on the cell's
+  plate, logo on the background, silhouette, cut-out details, light/dark split, original colors) on the cell's
   color. Tap one to use it for that app. The note under the previews says what kind of icon it is
   and why "Automatic" chose what it did; it can be selected and copied for bug reports.
 - **edit**: hold a cell for a moment, then drag. You are moving the cell's *core* (the dot);
@@ -100,7 +100,8 @@ binaries or services.
      what differs from that color inside it (up to three nested plates). A rim band proportional
      to the icon size is skipped, so shadows and darker borders don't leave outlines, and a thin
      outline that belongs to the logo isn't mistaken for a plate;
-  3. a silhouette of a mostly transparent icon, unless it's just a solid shape;
+  3. a silhouette of a mostly transparent icon, unless it's just a solid shape. If the silhouette
+     is a blank box (like a card) with details drawn inside, those details are cut out as holes;
   4. peeling again with the background layer included;
   5. splitting by brightness.
 - Notification rims use a notification listener, which is disabled unless the setting is on and

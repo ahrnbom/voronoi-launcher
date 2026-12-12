@@ -84,6 +84,34 @@ object IconMath {
         return if (out.count { it > 128 } < px.size * 0.02f) null else out
     }
 
+    /**
+     * The shape in white with whatever differs from its main color cut out as holes, e.g. the
+     * barcode on a card. Null when nothing inside stands out.
+     */
+    fun cutout(px: IntArray): FloatArray? {
+        val shape = px.indices.filter { Color.alpha(px[it]) > 128 }
+        if (shape.size < 0.01f * px.size) return null
+        val main = medianColor(shape.map { px[it] })
+        var cut = 0
+        val out = FloatArray(px.size) {
+            val a = Color.alpha(px[it])
+            val keep = 1f - ((dist(px[it], main) - 30f) / 40f).coerceIn(0f, 1f)
+            if (a > 128 && keep < 0.5f) cut++
+            a * keep
+        }
+        return if (cut < 0.02f * shape.size) null else out
+    }
+
+    /** True if a mask is a filled box-like shape (rectangle, rounded rectangle): a blank card. */
+    fun isBoxy(alpha: FloatArray, size: Int): Boolean {
+        var x0 = size; var y0 = size; var x1 = -1; var y1 = -1; var count = 0
+        for (i in alpha.indices) if (alpha[i] > 128) {
+            val x = i % size; val y = i / size; count++
+            if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y
+        }
+        return count > 0 && count >= 0.85f * (x1 - x0 + 1) * (y1 - y0 + 1)
+    }
+
     /** Alpha mask of the pixels' shape. */
     fun silhouette(px: IntArray) = FloatArray(px.size) { Color.alpha(px[it]).toFloat() }
 

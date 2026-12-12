@@ -1,0 +1,2 @@
+* New "Cut-out details" icon style: a shape in white with its details as holes (e.g. a card with a barcode)
+* Automatic uses it for blank box-shaped icons that have details inside
