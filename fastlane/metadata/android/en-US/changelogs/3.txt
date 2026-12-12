@@ -1,0 +1,5 @@
+* Icons with a colored plate (square or circle behind the logo) now turn into proper white glyphs
+* New widgets go to the bottom of the home screen, which scrolls there and highlights them
+* Optional white rim on apps with notifications (needs notification access)
+* Swipes on a widget scroll the home screen when the widget can't scroll itself
+* Cell colors in settings shown in two columns; version shown at the top

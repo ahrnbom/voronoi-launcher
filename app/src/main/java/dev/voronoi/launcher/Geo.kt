@@ -44,6 +44,22 @@ object Geo {
         return out.copyOf(o)
     }
 
+    /** The convex polygon shrunk inwards by [r] (each edge moved in by r); may come back empty. */
+    fun inset(p: FloatArray, r: Float): FloatArray {
+        if (p.size < 6) return p
+        val c = centroid(p)
+        var out = p
+        for (k in p.indices step 2) {
+            val ax = p[k]; val ay = p[k + 1]; val bx = p[(k + 2) % p.size]; val by = p[(k + 3) % p.size]
+            val len = hypot(by - ay, bx - ax); if (len < 0.01f) continue
+            var nx = (by - ay) / len; var ny = (ax - bx) / len
+            if (nx * (c.x - ax) + ny * (c.y - ay) > 0) { nx = -nx; ny = -ny } // point outwards
+            out = clip(out, nx, ny, nx * ax + ny * ay - r)
+            if (out.size < 6) return FloatArray(0)
+        }
+        return out
+    }
+
     /** Area centroid — where icons and widgets are placed ("actual center" of the cell). */
     fun centroid(p: FloatArray): PointF {
         var a = 0f; var cx = 0f; var cy = 0f

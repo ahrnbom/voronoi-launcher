@@ -15,6 +15,8 @@ import android.os.Process
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.sqrt
 import kotlin.random.Random
 
 /** One cell on the home surface. Core position (x, y) is in units of screen width. */
@@ -47,6 +49,11 @@ class Store(ctx: Context) {
         get() = prefs.getBoolean("pullDown", true)
         set(v) = prefs.edit().putBoolean("pullDown", v).apply()
 
+    /** White rim on cells of apps with notifications (needs notification access). */
+    var notifRims: Boolean
+        get() = prefs.getBoolean("notifs", false)
+        set(v) = prefs.edit().putBoolean("notifs", v).apply()
+
     fun customColor(pkg: String): Int? = if (prefs.contains("c:$pkg")) prefs.getInt("c:$pkg", 0) else null
     fun setCustomColor(pkg: String, c: Int?) {
         val e = prefs.edit(); if (c == null) e.remove("c:$pkg") else e.putInt("c:$pkg", c); e.apply()
@@ -74,7 +81,7 @@ class Store(ctx: Context) {
 
     // ---- layout files ----------------------------------------------------------------------
 
-    private val boolKeys = listOf("labels", "white", "pullDown")
+    private val boolKeys = listOf("labels", "white", "pullDown", "notifs")
     private val intKeys = listOf("labelSp", "gap", "anim")
 
     /** Cells, custom colors and settings as human-readable JSON. */
@@ -174,31 +181,134 @@ object Apps {
 
     /**
      * White-on-transparent glyph:
-     * 1. themed (monochrome) layer if the app ships one,
-     * 2. else the adaptive foreground (or legacy icon) as a silhouette if it's mostly transparent,
-     * 3. else pixels that differ in brightness from the dominant background brightness.
+     * 1. the themed (monochrome) layer if the app ships one;
+     * 2. otherwise peel "plates": while the icon's outline is a big square/circle/squircle of one
+     *    color, keep only what differs from that color inside it (up to three nested plates);
+     * 3. nothing peeled and mostly transparent: the shape itself is the glyph (silhouette);
+     * 4. nothing peeled and opaque (photos, gradients): split by brightness.
      */
     private fun whiteIcon(d: Drawable, size: Int): Bitmap {
         val ad = d as? AdaptiveIconDrawable
         ad?.monochrome?.let { return tint(render(it, size, 1.5f)) }
         val src = ad?.foreground?.let { render(it, size, 1.5f) } ?: render(d, size)
-        val px = IntArray(size * size).also { src.getPixels(it, 0, size, 0, 0, size, size) }
-        val opaque = px.count { Color.alpha(it) > 128 }
-        if (opaque < px.size * 0.6f) return tint(src)
+        val n = size * size
+        val px = IntArray(n).also { src.getPixels(it, 0, size, 0, 0, size, size) }
 
+        var region = BooleanArray(n) { Color.alpha(px[it]) > 128 }
+        var out: FloatArray? = null
+        for (step in 0 until 3) {
+            val depth = edgeDepth(region, size)
+            // A plate is big and fills its bounding box (a circle fills 78.5 %).
+            var x0 = size; var y0 = size; var x1 = -1; var y1 = -1; var count = 0
+            for (i in 0 until n) if (region[i]) {
+                val x = i % size; val y = i / size; count++
+                if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y
+            }
+            val bw = x1 - x0 + 1; val bh = y1 - y0 + 1
+            if (bw < 0.75f * size || bh < 0.75f * size || count < 0.75f * bw * bh) break
+
+            // Plate color: per-channel median of a ring just inside the anti-aliased rim.
+            val ring = (0 until n).filter { region[it] && depth[it] in 2..3 }
+            if (ring.size < 8) break
+            val plate = medianColor(ring.map { px[it] })
+            val ringDist = FloatArray(ring.size) { dist(px[ring[it]], plate) }
+            if (ringDist.count { it < 40f } < 0.7f * ring.size) break // outline isn't one color: it's the glyph
+            ringDist.sort()
+            val thr = max(45f, ringDist[(ringDist.size * 9) / 10] * 1.5f)
+
+            // Inside the plate (minus its rim), keep what differs from the plate color.
+            val inner = BooleanArray(n) { region[it] && depth[it] >= 4 }
+            val dists = FloatArray(n) { if (inner[it]) dist(px[it], plate) else 0f }
+            val kept = BooleanArray(n) { inner[it] && dists[it] > thr }
+            if (kept.count { it } < 0.015f * n) break // peeling would erase everything
+            out = FloatArray(n) {
+                if (inner[it]) ((dists[it] - thr * 0.6f) / (thr * 0.8f)).coerceIn(0f, 1f) * Color.alpha(px[it]) else 0f
+            }
+            region = fillHoles(kept, size) // the logo may sit on a further plate
+        }
+
+        val result = out
+        if (result == null) {
+            val opaque = px.count { Color.alpha(it) > 128 }
+            return if (opaque < n * 0.6f) tint(src) else byBrightness(px, src)
+        }
+        for (i in 0 until n) px[i] = Color.argb(result[i].toInt(), 255, 255, 255)
+        src.setPixels(px, 0, size, 0, 0, size, size)
+        return src
+    }
+
+    /** Fallback for opaque, plate-less icons: pixels that differ from the median brightness. */
+    private fun byBrightness(px: IntArray, src: Bitmap): Bitmap {
+        val size = src.width
+        val opaque = px.count { Color.alpha(it) > 128 }
         val hist = IntArray(256); px.forEach { if (Color.alpha(it) > 128) hist[lum(it)]++ }
         var acc = 0; var bg = 0
         while (bg < 255 && acc + hist[bg] < opaque / 2) { acc += hist[bg]; bg++ } // median brightness
         var covered = 0
+        val out = IntArray(px.size)
         for (i in px.indices) {
             val t = ((abs(lum(px[i]) - bg) - 30) / 40f).coerceIn(0f, 1f)
             val a = (Color.alpha(px[i]) * t).toInt()
             if (a > 128) covered++
-            px[i] = Color.argb(a, 255, 255, 255)
+            out[i] = Color.argb(a, 255, 255, 255)
         }
         if (covered < px.size * 0.02f) return tint(src) // flat icon: fall back to silhouette
-        src.setPixels(px, 0, size, 0, 0, size, size)
+        src.setPixels(out, 0, size, 0, 0, size, size)
         return src
+    }
+
+    /** Perceptually weighted RGB distance, roughly 0..255. */
+    private fun dist(c: Int, p: Int): Float {
+        val dr = Color.red(c) - Color.red(p); val dg = Color.green(c) - Color.green(p); val db = Color.blue(c) - Color.blue(p)
+        return sqrt((2f * dr * dr + 4f * dg * dg + 3f * db * db) / 9f)
+    }
+
+    private fun medianColor(cs: List<Int>): Int {
+        fun median(ch: (Int) -> Int): Int {
+            val h = IntArray(256); cs.forEach { h[ch(it)]++ }
+            var acc = 0; var v = 0
+            while (v < 255 && acc + h[v] <= cs.size / 2) { acc += h[v]; v++ }
+            return v
+        }
+        return Color.rgb(median(Color::red), median(Color::green), median(Color::blue))
+    }
+
+    /** 4-neighbour distance from outside [r] (the image edge counts as outside), capped at 6. */
+    private fun edgeDepth(r: BooleanArray, s: Int): IntArray {
+        val d = IntArray(s * s) { 6 }
+        val q = IntArray(s * s); var head = 0; var tail = 0
+        for (i in r.indices) if (!r[i]) { d[i] = 0; q[tail++] = i }
+        for (i in r.indices) {
+            val x = i % s; val y = i / s
+            if (r[i] && (x == 0 || y == 0 || x == s - 1 || y == s - 1)) { d[i] = 1; q[tail++] = i }
+        }
+        while (head < tail) {
+            val i = q[head++]; val x = i % s; val y = i / s; val nd = d[i] + 1
+            if (nd >= 6) continue
+            if (x > 0 && d[i - 1] > nd) { d[i - 1] = nd; q[tail++] = i - 1 }
+            if (x < s - 1 && d[i + 1] > nd) { d[i + 1] = nd; q[tail++] = i + 1 }
+            if (y > 0 && d[i - s] > nd) { d[i - s] = nd; q[tail++] = i - s }
+            if (y < s - 1 && d[i + s] > nd) { d[i + s] = nd; q[tail++] = i + s }
+        }
+        return d
+    }
+
+    /** [m] plus every pixel that can't reach the image edge without crossing [m]. */
+    private fun fillHoles(m: BooleanArray, s: Int): BooleanArray {
+        val outside = BooleanArray(s * s)
+        val q = IntArray(s * s); var head = 0; var tail = 0
+        for (i in m.indices) {
+            val x = i % s; val y = i / s
+            if (!m[i] && (x == 0 || y == 0 || x == s - 1 || y == s - 1)) { outside[i] = true; q[tail++] = i }
+        }
+        while (head < tail) {
+            val i = q[head++]; val x = i % s; val y = i / s
+            if (x > 0 && !m[i - 1] && !outside[i - 1]) { outside[i - 1] = true; q[tail++] = i - 1 }
+            if (x < s - 1 && !m[i + 1] && !outside[i + 1]) { outside[i + 1] = true; q[tail++] = i + 1 }
+            if (y > 0 && !m[i - s] && !outside[i - s]) { outside[i - s] = true; q[tail++] = i - s }
+            if (y < s - 1 && !m[i + s] && !outside[i + s]) { outside[i + s] = true; q[tail++] = i + s }
+        }
+        return BooleanArray(s * s) { !outside[it] }
     }
 
     /** Dominant saturated hue of the full icon, or null for greyscale icons. */

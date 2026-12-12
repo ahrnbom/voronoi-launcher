@@ -60,9 +60,11 @@ binaries or services.
   up. The search ignores case and accents, and Enter opens the first match. Long-press an icon
   and drag it onto the surface.
 - Swipe down while already at the top of the surface to open notifications.
+- New widgets (edit → **+ widget**) go to the bottom of the surface, below every other cell;
+  the view scrolls there and the cell pulses briefly.
 - **settings**: app names, padding between cells, white/original icons, animation length,
-  swipe-down for notifications, per-app cell colors (swatches or any hex), layout export/import,
-  version and a link to the source.
+  swipe-down for notifications, white rims for apps with notifications, per-app cell colors
+  (swatches or any hex), layout export/import, version and a link to the source.
 
 ## Code map
 
@@ -72,6 +74,7 @@ binaries or services.
 | `VoronoiView.kt` | Draws cells/icons, lays out widgets inside cells, edit-mode dragging, drop target |
 | `Model.kt` | `Item`, `Store` (SharedPreferences + JSON), `Apps` (icon whitening, color extraction) |
 | `LaunchOverlay.kt` | The open/close animation layer |
+| `NotifListener.kt` | Which apps have notifications (for the white rims) |
 | `MainActivity.kt` | Layout, bottom bar, app grid + search, widget binding, layout import, persistence glue |
 | `SettingsActivity.kt`, `Ui.kt` | Settings page, squircle drawable, color picker |
 
@@ -83,10 +86,17 @@ binaries or services.
   and the cell shows the app icon and "too small for widget".
 - Padding is exact: each bisector is pushed back by half the gap, so the black lines are
   geometry, not strokes.
-- A swipe that starts on a widget goes to the widget (so lists inside widgets scroll); swipe on
-  a plain cell to scroll the home surface.
-- White icons: the app's themed (monochrome) icon when it has one, otherwise a silhouette of the
-  adaptive foreground, otherwise pixels whose brightness differs from the icon's background.
+- A swipe that starts on a widget goes to the widget. Once it's clearly vertical, the launcher
+  checks whether anything in the widget under the finger can scroll that way (or is a stack that
+  flips). If not, the home surface scrolls instead.
+- White icons: the app's themed (monochrome) icon when it has one. Otherwise "plates" are peeled:
+  while the icon's outline is a big square, circle or squircle of one color, only what differs
+  from that color inside it is kept (up to three nested plates). An icon with no plate becomes a
+  silhouette, and opaque photo-like icons are split by brightness.
+- Notification rims use a notification listener, which is disabled unless the setting is on and
+  needs notification access. Ongoing notifications (music, navigation…) don't count. On
+  Android 13+, apps installed outside an app store may first need App info → ⋮ → "Allow
+  restricted settings" before access can be granted.
 - Battery: geometry is recomputed only when something moves, is added/removed or a setting
   changes; scrolling just reuses the cached drawing, and layout/draw passes allocate nothing.
   The only animation runs when opening/closing an app. No wallpaper, and the widget host stops

@@ -43,6 +43,7 @@ import java.text.Normalizer
 import kotlin.concurrent.thread
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.random.Random
 
 class MainActivity : Activity(), VoronoiView.Host {
@@ -96,8 +97,22 @@ class MainActivity : Activity(), VoronoiView.Host {
         loadApps()
     }
 
-    override fun onStart() { super.onStart(); widgetHost.startListening() }
-    override fun onStop() { super.onStop(); widgetHost.stopListening() }
+    override fun onStart() {
+        super.onStart()
+        widgetHost.startListening()
+        NotifListener.onChange = { showNotifications() }
+        showNotifications()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        widgetHost.stopListening()
+        NotifListener.onChange = null
+    }
+
+    private fun showNotifications() {
+        voronoi.notified = if (store.notifRims) NotifListener.active else emptySet()
+    }
 
     override fun onResume() {
         super.onResume()
@@ -346,6 +361,8 @@ class MainActivity : Activity(), VoronoiView.Host {
         voronoi.labels = store.showLabels
         voronoi.labelPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, store.labelSp.toFloat(), resources.displayMetrics)
         voronoi.whiteIcons = store.whiteIcons
+        NotifListener.sync(this, store.notifRims) // also covers imported layouts
+        showNotifications()
         voronoi.refresh()
         drawerAdapter.notifyDataSetChanged()
     }
@@ -550,15 +567,31 @@ class MainActivity : Activity(), VoronoiView.Host {
         if (requestCode == REQ_BIND) configureWidget() else addWidget()
     }
 
-    /** New widgets appear in the middle of the visible part of the surface. */
+    /**
+     * New widgets go below every other core, far enough down that their (full-width) cell is
+     * tall enough for the widget. Then we scroll there and pulse the cell.
+     */
     private fun addWidget() {
         val id = pendingWidget; pendingWidget = -1
+        val info = awm.getAppWidgetInfo(id) ?: return
         val w = voronoi.width.toFloat().coerceAtLeast(1f)
-        val item = Item(true, awm.getAppWidgetInfo(id)?.provider?.flattenToString() ?: return, id,
-            0.5f + Random.nextFloat() * 1e-3f, (scroll.scrollY + (scroll.height - scroll.paddingTop) / 2f) / w)
+        // Cell height we want, in screen widths. The cell reaches from halfway to the previous
+        // bottom core down to the end of the surface, 0.22 widths below its own core.
+        val need = max(0.4f, info.minHeight * 1.25f / w + 0.05f)
+        val bottom = items.maxOfOrNull { it.y }
+        val y = if (bottom == null) need else bottom + max(0.3f, 2 * (need - 0.22f))
+        val item = Item(true, info.provider.flattenToString(), id, 0.5f + Random.nextFloat() * 1e-3f, y)
         items += item
         attachWidget(item)
         store.save(items)
+        val content = scroll.getChildAt(0)
+        content.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+            override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int, oldL: Int, oldT: Int, oldR: Int, oldB: Int) {
+                v.removeOnLayoutChangeListener(this)
+                scroll.smoothScrollTo(0, v.height)
+                voronoi.highlight(item)
+            }
+        })
         voronoi.refresh()
     }
 

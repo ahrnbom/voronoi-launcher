@@ -8,8 +8,11 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
+import android.text.TextUtils
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
+import android.widget.GridLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -29,7 +32,9 @@ class SettingsActivity : Activity() {
         store = Store(this)
         val pad = (20 * dp).toInt()
         col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad) }
+        val version = packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
         col.addView(label("Launcher settings", 26f))
+        col.addView(label("Version $version", 13f, grey))
 
         header("App names in cells")
         row("Show app names", toggle(store.showLabels) { store.showLabels = it })
@@ -42,16 +47,39 @@ class SettingsActivity : Activity() {
         header("Behavior")
         slider("Open/close animation", 0, 1000, 50, store.animMs, { if (it == 0) "off" else "$it ms" }) { store.animMs = it }
         row("Swipe down at the top opens notifications", toggle(store.pullDown) { store.pullDown = it })
+        row("White rim on apps with notifications", toggle(store.notifRims) { on ->
+            store.notifRims = on
+            NotifListener.sync(this, on)
+            if (on && !NotifListener.hasAccess(this)) {
+                toast("Allow notification access for Voronoi")
+                startActivity(NotifListener.accessIntent(this))
+            }
+        })
+        col.addView(label("Needs notification access. If Android says it's a restricted setting, open App info → ⋮ → Allow restricted settings, then try again.", 13f, grey))
 
         header("Cell colors")
         col.addView(label("Tap an app to choose its color. Without a custom color, it's taken from the app's icon, or picked at random.", 13f, grey))
         val pkgs = store.items().map { it.pkg }.distinct().sortedBy { (Apps.forPkg(it)?.label ?: it).lowercase() }
+        val colors = GridLayout(this).apply { columnCount = 2 }
         for (pkg in pkgs) {
             val swatch = View(this).apply { background = Squircle(Apps.color(store, pkg)) }
-            row(Apps.forPkg(pkg)?.label ?: pkg, swatch, (32 * dp).toInt()).setOnClickListener {
+            val name = label(Apps.forPkg(pkg)?.label ?: pkg, 15f).apply {
+                maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                setPadding((10 * dp).toInt(), 0, (8 * dp).toInt(), 0)
+            }
+            val cell = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = (48 * dp).toInt()
+                addView(swatch, (28 * dp).toInt(), (28 * dp).toInt())
+                addView(name, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            }
+            cell.setOnClickListener {
                 colorDialog(this, store, pkg) { swatch.background = Squircle(Apps.color(store, pkg)) }
             }
+            // Two equal columns: width 0 + column weight 1.
+            colors.addView(cell, GridLayout.LayoutParams(GridLayout.spec(GridLayout.UNDEFINED), GridLayout.spec(GridLayout.UNDEFINED, 1f)).apply { width = 0 })
         }
+        col.addView(colors, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
         header("Layout")
         col.addView(label("A layout file holds your cells, colors and these settings. Widgets come along when the system allows it; otherwise add them again.", 13f, grey))
@@ -65,7 +93,7 @@ class SettingsActivity : Activity() {
         }
 
         header("About")
-        row("Version", label(packageManager.getPackageInfo(packageName, 0).versionName ?: "?", 16f, grey))
+        row("Version", label(version, 16f, grey))
         row("Source code", label("›", 22f)).setOnClickListener {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SOURCE_URL)))
         }

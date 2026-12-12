@@ -1,5 +1,8 @@
 package dev.voronoi.launcher
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetProviderInfo
@@ -20,11 +23,17 @@ import android.view.DragEvent
 import android.view.GestureDetector
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.widget.AdapterViewAnimator
 import android.widget.ScrollView
+import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 
 const val DRAG_LABEL = "voronoi-app"
 private val ASPECTS = floatArrayOf(0.4f, 0.6f, 0.8f, 1f, 1.3f, 1.7f, 2.2f, 3f)
@@ -55,6 +64,9 @@ class VoronoiView(ctx: Context, private val host: Host) : ViewGroup(ctx) {
     var whiteIcons = true
     /** True while the current gesture started on a widget. */
     var touchOnWidget = false; private set
+    /** Packages with active notifications; their cells get a white rim. */
+    var notified: Set<String> = emptySet()
+        set(v) { if (v != field) { field = v; invalidate() } }
 
     private val dp = resources.displayMetrics.density
     private var polys = emptyList<FloatArray>()
@@ -65,9 +77,12 @@ class VoronoiView(ctx: Context, private val host: Host) : ViewGroup(ctx) {
     private var captions = arrayOfNulls<String>(0)
     private var captionY = FloatArray(0)
     private var colors = IntArray(0)
+    private var rims = emptyList<Path>()           // white inner rim (notifications, new-widget pulse)
     private val reported = SparseLongArray()       // widget id -> last size sent (w << 32 | h)
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val touchSlop = ViewConfiguration.get(ctx).scaledTouchSlop
     private val bmp = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val text = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE; textAlign = Paint.Align.CENTER; setShadowLayer(3 * dp, 0f, 0f, 0x66000000)
@@ -99,12 +114,14 @@ class VoronoiView(ctx: Context, private val host: Host) : ViewGroup(ctx) {
         val items = host.items; val n = items.size
         polys = Geo.cells(FloatArray(n) { items[it].x * w }, FloatArray(n) { items[it].y * w },
             w.toFloat(), desiredHeight(w).toFloat(), gap)
-        paths = polys.map { p ->
+        paths = polys.map { polyPath(it) }
+        centers = polys.map { Geo.centroid(it) }
+        rims = polys.map { p ->
             Path().apply {
-                if (p.size >= 6) { moveTo(p[0], p[1]); for (k in 2 until p.size step 2) lineTo(p[k], p[k + 1]); close() }
+                fillType = Path.FillType.EVEN_ODD
+                addPath(polyPath(p)); addPath(polyPath(Geo.inset(p, 3 * dp)))
             }
         }
-        centers = polys.map { Geo.centroid(it) }
         inner = items.indices.map { innerRect(it) }
         colors = IntArray(n) { host.color(items[it].pkg) }
         icons = arrayOfNulls<RectF>(n); captions = arrayOfNulls<String>(n); captionY = FloatArray(n)
@@ -113,6 +130,10 @@ class VoronoiView(ctx: Context, private val host: Host) : ViewGroup(ctx) {
         items.forEachIndexed { k, it ->
             if (it.widget) widgetView(it.widgetId)?.visibility = if (inner[k] != null) VISIBLE else GONE
         }
+    }
+
+    private fun polyPath(p: FloatArray) = Path().apply {
+        if (p.size >= 6) { moveTo(p[0], p[1]); for (k in 2 until p.size step 2) lineTo(p[k], p[k + 1]); close() }
     }
 
     /** Icon square (+ optional caption) centred on the cell's centroid. */
@@ -185,6 +206,7 @@ class VoronoiView(ctx: Context, private val host: Host) : ViewGroup(ctx) {
             if (k >= polys.size || polys[k].size < 6) continue
             fill.color = colors[k]; c.drawPath(paths[k], fill)
             if (k == dragIdx) { fill.color = 0x33FFFFFF; c.drawPath(paths[k], fill) }
+            if (items[k].pkg in notified) { rimPaint.alpha = 255; c.drawPath(rims[k], rimPaint) }
             val box = icons[k] ?: continue
             val e = entry(items[k]) ?: continue
             c.drawBitmap(if (whiteIcons) e.white else e.original, null, box, bmp)
@@ -195,14 +217,36 @@ class VoronoiView(ctx: Context, private val host: Host) : ViewGroup(ctx) {
     /** Core markers in edit mode, drawn above the widgets: black ring, white disc, cell-colored center. */
     override fun dispatchDraw(c: Canvas) {
         super.dispatchDraw(c)
-        if (!editMode) return
         val items = host.items
+        val hk = flashItem?.let { items.indexOf(it) } ?: -1
+        if (hk >= 0 && hk < rims.size) {
+            val a = sin(flash * 3 * PI.toFloat()).let { it * it }   // three pulses
+            fill.color = Color.argb((70 * a).toInt(), 255, 255, 255); c.drawPath(paths[hk], fill)
+            rimPaint.alpha = (255 * a).toInt(); c.drawPath(rims[hk], rimPaint)
+        }
+        if (!editMode) return
         for (k in items.indices) {
             val x = items[k].x * width; val y = items[k].y * width
             val s = if (k == dragIdx) 1.35f else 1f
             dot.color = Color.BLACK; c.drawCircle(x, y, 12 * dp * s, dot)
             dot.color = Color.WHITE; c.drawCircle(x, y, 9.5f * dp * s, dot)
             dot.color = colors.getOrElse(k) { Color.BLACK }; c.drawCircle(x, y, 5 * dp * s, dot)
+        }
+    }
+
+    private var flashItem: Item? = null
+    private var flash = 0f
+
+    /** Pulses a cell (e.g. a newly added widget) so it's easy to spot. */
+    fun highlight(item: Item) {
+        flashItem = item
+        ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 2400
+            addUpdateListener { flash = it.animatedValue as Float; invalidate() }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(a: Animator) { flashItem = null; invalidate() }
+            })
+            start()
         }
     }
 
@@ -223,17 +267,52 @@ class VoronoiView(ctx: Context, private val host: Host) : ViewGroup(ctx) {
         }
     })
 
-    /** Swipes that start on a widget belong to the widget (so its lists etc. can scroll). */
+    private var downWidget: View? = null
+    private var downX = 0f
+    private var downY = 0f
+
+    /**
+     * A swipe that starts on a widget goes to the widget at first. Once it's clearly vertical, we
+     * check whether anything in the widget under the finger can scroll that way (or flips, like a
+     * stack). If not, the widget would ignore it, so the home surface scrolls instead.
+     */
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
-        if (e.actionMasked == MotionEvent.ACTION_DOWN) {
-            touchOnWidget = false
-            for (i in 0 until childCount) {
-                val v = getChildAt(i)
-                if (v.visibility == VISIBLE && e.x >= v.left && e.x < v.right && e.y >= v.top && e.y < v.bottom) touchOnWidget = true
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downWidget = null
+                for (i in 0 until childCount) {
+                    val v = getChildAt(i)
+                    if (v.visibility == VISIBLE && e.x >= v.left && e.x < v.right && e.y >= v.top && e.y < v.bottom) downWidget = v
+                }
+                touchOnWidget = downWidget != null
+                downX = e.x; downY = e.y
+                if (!editMode && touchOnWidget) parent.requestDisallowInterceptTouchEvent(true)
             }
-            if (!editMode && touchOnWidget) parent.requestDisallowInterceptTouchEvent(true)
+            MotionEvent.ACTION_MOVE -> {
+                val w = downWidget
+                val dy = e.y - downY
+                if (w != null && !editMode && abs(dy) > touchSlop && abs(dy) > abs(e.x - downX)) {
+                    downWidget = null // decide once per gesture
+                    // Finger moving up scrolls content down (direction 1), and vice versa.
+                    if (!scrollsVertically(w, downX - w.left, downY - w.top, if (dy < 0) 1 else -1))
+                        parent.requestDisallowInterceptTouchEvent(false) // the ScrollView takes over on the next move
+                }
+            }
         }
         return super.dispatchTouchEvent(e)
+    }
+
+    /** Whether [v] or a descendant under (x, y) can scroll vertically in [dir] (or is a stack/flipper). */
+    private fun scrollsVertically(v: View, x: Float, y: Float, dir: Int): Boolean {
+        if (v.canScrollVertically(dir) || v is AdapterViewAnimator) return true
+        if (v !is ViewGroup) return false
+        for (i in v.childCount - 1 downTo 0) {
+            val ch = v.getChildAt(i)
+            if (ch.visibility != VISIBLE) continue
+            val cx = x + v.scrollX - ch.left; val cy = y + v.scrollY - ch.top
+            if (cx >= 0 && cy >= 0 && cx < ch.width && cy < ch.height && scrollsVertically(ch, cx, cy, dir)) return true
+        }
+        return false
     }
 
     override fun onInterceptTouchEvent(e: MotionEvent) = editMode
