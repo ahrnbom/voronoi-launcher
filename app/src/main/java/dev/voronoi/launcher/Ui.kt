@@ -1,7 +1,9 @@
 package dev.voronoi.launcher
 
+import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
@@ -23,8 +25,11 @@ import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
 import android.widget.GridLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.TextView
+import kotlin.concurrent.thread
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -141,3 +146,63 @@ fun EditText.doAfterTextChanged(f: (CharSequence) -> Unit) = addTextChangedListe
     override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
     override fun afterTextChanged(s: Editable?) { f(s ?: "") }
 })
+
+/**
+ * Per-app icon style: every style rendered on the cell color, plus a line explaining what the
+ * icon contains and why "Automatic" picks what it does (selectable, so it can be copied).
+ */
+fun iconDialog(activity: Activity, store: Store, comp: String, done: () -> Unit) {
+    val pkg = comp.substringBefore('/')
+    thread {
+        val d = Apps.icon(activity, comp) ?: return@thread
+        val size = Apps.iconSize(activity)
+        val previews = IconStyle.entries.map { it to Apps.styled(d, size, it) }
+        val info = Apps.describe(d, size)
+        activity.runOnUiThread { if (!activity.isDestroyed) showIconDialog(activity, store, pkg, previews, info, done) }
+    }
+}
+
+private fun showIconDialog(ctx: Activity, store: Store, pkg: String, previews: List<Pair<IconStyle, Bitmap?>>,
+                           info: String, done: () -> Unit) {
+    val dp = ctx.resources.displayMetrics.density
+    val px = { v: Float -> (v * dp).toInt() }
+    val color = Apps.color(store, pkg)
+    val current = store.iconStyle(pkg)
+    lateinit var dialog: AlertDialog
+
+    val grid = GridLayout(ctx).apply { columnCount = 3 }
+    for ((style, bmp) in previews) {
+        val tile = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(px(4f), px(6f), px(4f), px(6f))
+            val image = ImageView(ctx).apply {
+                val p = px(12f); setPadding(p, p, p, p)
+                background = if (style == current) Squircle(color, Color.WHITE, 2.5f * dp) else Squircle(color)
+                if (bmp != null) setImageBitmap(bmp)
+            }
+            addView(image, px(64f), px(64f))
+            addView(TextView(ctx).apply {
+                text = if (bmp != null) style.label else "${style.label}\n(not available)"
+                textSize = 12f; gravity = Gravity.CENTER
+                setPadding(0, px(4f), 0, 0)
+                if (bmp == null) alpha = 0.5f
+            }, px(92f), WRAP_CONTENT)
+            if (bmp != null) setOnClickListener { store.setIconStyle(pkg, style); dialog.dismiss(); done() }
+        }
+        grid.addView(tile)
+    }
+    val column = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(px(16f), px(12f), px(16f), 0)
+        addView(grid, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        addView(TextView(ctx).apply {
+            text = info; textSize = 12f; alpha = 0.7f
+            setTextIsSelectable(true)
+            setPadding(0, px(12f), 0, px(4f))
+        })
+    }
+    dialog = AlertDialog.Builder(ctx).setTitle("Icon style").setView(ScrollView(ctx).apply { addView(column) })
+        .setNegativeButton("Cancel", null)
+        .show()
+}

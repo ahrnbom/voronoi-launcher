@@ -51,7 +51,11 @@ binaries or services.
 ## Using it
 
 - Tap a cell: the cell grows to fill the screen and the app opens; coming back plays it in reverse.
-  Long-press a cell: edit layout, cell color, app info, remove.
+  Long-press a cell: edit layout, cell color, icon style, app info, remove.
+- **Icon style…** shows the app's icon made white in every available way (themed icon, logo on a
+  plate, logo on the background, silhouette, light/dark split, original colors) on the cell's
+  color. Tap one to use it for that app. The note under the previews says what kind of icon it is
+  and why "Automatic" chose what it did; it can be selected and copied for bug reports.
 - **edit**: hold a cell for a moment, then drag. You are moving the cell's *core* (the dot);
   all cells re-tessellate live. A quick swipe still scrolls; dragging near the top/bottom edge
   auto-scrolls, and dragging below the last cell makes the surface longer.
@@ -72,7 +76,8 @@ binaries or services.
 |---|---|
 | `Geo.kt` | Voronoi cells by half-plane clipping (O(n²)), centroid, largest inscribed rect |
 | `VoronoiView.kt` | Draws cells/icons, lays out widgets inside cells, edit-mode dragging, drop target |
-| `Model.kt` | `Item`, `Store` (SharedPreferences + JSON), `Apps` (icon whitening, color extraction) |
+| `Model.kt` | `Item`, `Store` (SharedPreferences + JSON), `Apps` (icons, icon styles, color extraction) |
+| `IconMath.kt` | Pixel math for white icons (plate peeling, brightness split), no Android graphics needed |
 | `LaunchOverlay.kt` | The open/close animation layer |
 | `NotifListener.kt` | Which apps have notifications (for the white rims) |
 | `MainActivity.kt` | Layout, bottom bar, app grid + search, widget binding, layout import, persistence glue |
@@ -89,10 +94,15 @@ binaries or services.
 - A swipe that starts on a widget goes to the widget. Once it's clearly vertical, the launcher
   checks whether anything in the widget under the finger can scroll that way (or is a stack that
   flips). If not, the home surface scrolls instead.
-- White icons: the app's themed (monochrome) icon when it has one. Otherwise "plates" are peeled:
-  while the icon's outline is a big square, circle or squircle of one color, only what differs
-  from that color inside it is kept (up to three nested plates). An icon with no plate becomes a
-  silhouette, and opaque photo-like icons are split by brightness.
+- White icons (`IconMath.kt`), automatic choice in order:
+  1. the app's themed (monochrome) icon, unless it's just a solid shape;
+  2. peel "plates": while the outline is a big square, circle or squircle of one color, keep only
+     what differs from that color inside it (up to three nested plates). A rim band proportional
+     to the icon size is skipped, so shadows and darker borders don't leave outlines, and a thin
+     outline that belongs to the logo isn't mistaken for a plate;
+  3. a silhouette of a mostly transparent icon, unless it's just a solid shape;
+  4. peeling again with the background layer included;
+  5. splitting by brightness.
 - Notification rims use a notification listener, which is disabled unless the setting is on and
   needs notification access. Ongoing notifications (music, navigation…) don't count. On
   Android 13+, apps installed outside an app store may first need App info → ⋮ → "Allow

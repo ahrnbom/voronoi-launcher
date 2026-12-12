@@ -371,7 +371,7 @@ class MainActivity : Activity(), VoronoiView.Host {
 
     private fun loadApps() {
         thread {
-            Apps.load(applicationContext)
+            Apps.load(applicationContext, store)
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
                 if (store.firstRun && items.isEmpty()) seed()
@@ -462,14 +462,15 @@ class MainActivity : Activity(), VoronoiView.Host {
         val name = Apps.forPkg(item.pkg)?.label ?: item.pkg
         AlertDialog.Builder(this)
             .setTitle(if (item.widget) "$name widget" else name)
-            .setItems(arrayOf("Edit layout", "Cell color…", "App info", "Remove from home")) { _, which ->
+            .setItems(arrayOf("Edit layout", "Cell color…", "Icon style…", "App info", "Remove from home")) { _, which ->
                 when (which) {
                     0 -> setEdit(true)
                     1 -> colorDialog(this, store, item.pkg) { applySettings() }
-                    2 -> ComponentName.unflattenFromString(item.comp)?.let {
+                    2 -> iconDialog(this, store, Apps.forPkg(item.pkg)?.comp ?: item.comp) { loadApps() }
+                    3 -> ComponentName.unflattenFromString(item.comp)?.let {
                         launcherApps.startAppDetailsActivity(it, Process.myUserHandle(), null, null)
                     }
-                    3 -> remove(item)
+                    4 -> remove(item)
                 }
             }
             .show()
