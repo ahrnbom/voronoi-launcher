@@ -1,0 +1,2 @@
+* Android 17: the shrink animation no longer plays while an app is opening, and plays again when you return home
+* With the animation set to off, opening an app no longer flashes the cell color

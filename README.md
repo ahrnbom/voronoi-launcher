@@ -120,7 +120,11 @@ binaries or services.
     fade. Apps opened from the drawer grow out of their icon.
   - Closing: going back home is animated by the system (including the predictive-back slide).
     Only the system's own launcher can take that over, because it needs a permission reserved
-    for system apps. The reverse cell animation plays as the launcher reappears.
+    for system apps. The reverse cell animation plays as the launcher reappears: once the
+    launcher has been stopped after the launch (Android 17 may resume it while the app is still
+    opening, so resuming alone doesn't count), or, as a fallback, when it regains focus more than a
+    second after the launch.
+  - Animation length 0 (or system animations off): no overlay at all, the app just opens.
 - Opening notifications uses `StatusBarManager.expandNotificationsPanel()` via reflection. It's
   hidden but still allowed for apps, and other launchers use it the same way. If a future Android
   blocks it, you'll see a short message instead and can turn the gesture off.

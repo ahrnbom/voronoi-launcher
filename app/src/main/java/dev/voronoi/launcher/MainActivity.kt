@@ -1,5 +1,6 @@
 package dev.voronoi.launcher
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.ActivityOptions
@@ -16,6 +17,7 @@ import android.content.pm.LauncherApps
 import android.graphics.Color
 import android.os.Bundle
 import android.os.Process
+import android.os.SystemClock
 import android.os.UserHandle
 import android.text.InputType
 import android.text.TextUtils
@@ -65,7 +67,12 @@ class MainActivity : Activity(), VoronoiView.Host {
     private var pendingWidget = -1
     private var dirty = true
     private var reloadPending = false
-    private var returning = false        // a cell launched an app; play the reverse animation on return
+    // Reverse animation bookkeeping. A cell launched an app and the overlay covers the screen;
+    // shrink it back only once we know the user really came back. Android 17 can resume the
+    // launcher while the app is still opening, so onResume alone isn't proof.
+    private var returning = false
+    private var leftSinceLaunch = false  // onStop seen after the launch: the app really covered us
+    private var launchedAt = 0L
     private var appsTapAt = 0L           // for double-tapping "apps"
     private var appsTapX = 0f
     private var appsTapY = 0f
@@ -106,6 +113,7 @@ class MainActivity : Activity(), VoronoiView.Host {
 
     override fun onStop() {
         super.onStop()
+        if (returning) leftSinceLaunch = true
         widgetHost.stopListening()
         NotifListener.onChange = null
     }
@@ -117,10 +125,21 @@ class MainActivity : Activity(), VoronoiView.Host {
     override fun onResume() {
         super.onResume()
         if (reloadPending) reloadLayout() else if (dirty) applySettings()
-        if (returning) {
-            returning = false
-            launchOverlay.animateTo(0f, store.animMs.toLong())
-        } else launchOverlay.clear()
+        if (!returning) launchOverlay.clear()
+        else if (leftSinceLaunch) playReturn()
+        // else: resumed while the app is still opening; keep the cell color up.
+    }
+
+    /** Fallback for systems that never stop the launcher: back in front with focus, a while later. */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && returning && SystemClock.uptimeMillis() - launchedAt > 1000) playReturn()
+    }
+
+    private fun playReturn() {
+        returning = false
+        leftSinceLaunch = false
+        launchOverlay.animateTo(0f, store.animMs.toLong())
     }
 
     override fun onDestroy() {
@@ -444,6 +463,8 @@ class MainActivity : Activity(), VoronoiView.Host {
         if (launchOverlay.busy) return
         val item = items[index]
         val entry = (if (item.widget) Apps.forPkg(item.pkg) else Apps.get(item.comp) ?: Apps.forPkg(item.pkg)) ?: return
+        // Animation off (here or system-wide): no overlay at all, so nothing flashes.
+        if (store.animMs <= 0 || !ValueAnimator.areAnimatorsEnabled()) { launch(entry.comp, launchOptions()); return }
         val poly = voronoi.polygon(index) ?: return
         val ctr = voronoi.center(index) ?: return
         if (poly.size < 6) return
@@ -453,8 +474,12 @@ class MainActivity : Activity(), VoronoiView.Host {
         launchOverlay.setCell(poly, ctr.x, ctr.y, (a[0] - b[0]).toFloat(), (a[1] - b[1]).toFloat(),
             voronoi.cellColor(index), voronoi.iconBitmap(index), voronoi.iconBox(index))
         launchOverlay.animateTo(1f, store.animMs.toLong()) {
+            leftSinceLaunch = false
+            launchedAt = SystemClock.uptimeMillis()
             returning = launch(entry.comp, launchOptions())
             if (!returning) launchOverlay.animateTo(0f, store.animMs.toLong())
+            // If the app never shows up (and we never lose focus), don't stay covered.
+            else launchOverlay.postDelayed({ if (returning && !leftSinceLaunch && hasWindowFocus()) playReturn() }, 3000)
         }
     }
 
