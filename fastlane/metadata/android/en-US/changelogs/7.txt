@@ -1,0 +1,3 @@
+* Folders: in edit mode, "+ folder" adds one. Tap it to see its apps; tap its icon or name to change them; drag apps onto it from the app drawer; long-press an app inside to remove it
+* Theme color: one color for every cell, set in settings. Each cell's own color comes back when it's off
+* The "+ widget" picker shows previews of the widgets

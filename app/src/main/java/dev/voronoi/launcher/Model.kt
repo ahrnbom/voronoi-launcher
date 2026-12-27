@@ -3,6 +3,7 @@ package dev.voronoi.launcher
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.LauncherApps
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -10,15 +11,31 @@ import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.drawable.AdaptiveIconDrawable
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.os.Process
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.UUID
 import kotlin.random.Random
 
-/** One cell on the home surface. Core position (x, y) is in units of screen width. */
+/**
+ * One cell on the home surface. Core position (x, y) is in units of screen width.
+ * [comp] is an app component, a widget provider, or "folder:<id>" for a folder.
+ */
 class Item(val widget: Boolean, val comp: String, var widgetId: Int, var x: Float, var y: Float) {
     val pkg get() = comp.substringBefore('/')
+    val folder get() = comp.startsWith(FOLDER)
+    // Folders only:
+    var name = ""
+    var emoji = ""
+    val apps = mutableListOf<String>() // app components, in order
+
+    companion object {
+        const val FOLDER = "folder:"
+        fun newFolder(x: Float, y: Float) = Item(false, FOLDER + UUID.randomUUID().toString().take(8), -1, x, y)
+            .apply { name = "Folder"; emoji = "🙂" }
+    }
 }
 
 class Store(ctx: Context) {
@@ -57,6 +74,11 @@ class Store(ctx: Context) {
         val e = prefs.edit(); if (s == IconStyle.AUTO) e.remove("i:$pkg") else e.putString("i:$pkg", s.name); e.apply()
     }
 
+    /** One color for every cell while set; each cell's own color comes back when cleared. */
+    var themeColor: Int?
+        get() = if (prefs.contains("theme")) prefs.getInt("theme", 0) else null
+        set(v) { val e = prefs.edit(); if (v == null) e.remove("theme") else e.putInt("theme", v); e.apply() }
+
     fun customColor(pkg: String): Int? = if (prefs.contains("c:$pkg")) prefs.getInt("c:$pkg", 0) else null
     fun setCustomColor(pkg: String, c: Int?) {
         val e = prefs.edit(); if (c == null) e.remove("c:$pkg") else e.putInt("c:$pkg", c); e.apply()
@@ -68,7 +90,11 @@ class Store(ctx: Context) {
         val a = JSONArray(prefs.getString("items", "[]"))
         return MutableList(a.length()) {
             a.getJSONObject(it).run {
-                Item(getBoolean("w"), getString("c"), optInt("id", -1), getDouble("x").toFloat(), getDouble("y").toFloat())
+                Item(getBoolean("w"), getString("c"), optInt("id", -1), getDouble("x").toFloat(), getDouble("y").toFloat()).also { item ->
+                    item.name = optString("n")
+                    item.emoji = optString("e")
+                    optJSONArray("a")?.let { apps -> for (i in 0 until apps.length()) item.apps += apps.getString(i) }
+                }
             }
         }
     }
@@ -76,8 +102,10 @@ class Store(ctx: Context) {
     fun save(items: List<Item>) {
         val a = JSONArray()
         items.forEach {
-            a.put(JSONObject().put("w", it.widget).put("c", it.comp).put("id", it.widgetId)
-                .put("x", it.x.toDouble()).put("y", it.y.toDouble()))
+            val o = JSONObject().put("w", it.widget).put("c", it.comp).put("id", it.widgetId)
+                .put("x", it.x.toDouble()).put("y", it.y.toDouble())
+            if (it.folder) o.put("n", it.name).put("e", it.emoji).put("a", JSONArray(it.apps))
+            a.put(o)
         }
         prefs.edit().putString("items", a.toString()).apply()
     }
@@ -96,6 +124,7 @@ class Store(ctx: Context) {
         val settings = JSONObject()
         boolKeys.forEach { if (prefs.contains(it)) settings.put(it, prefs.getBoolean(it, false)) }
         intKeys.forEach { if (prefs.contains(it)) settings.put(it, prefs.getInt(it, 0)) }
+        themeColor?.let { settings.put("theme", hex(it)) }
         return JSONObject()
             .put("format", FORMAT).put("version", 1)
             .put("items", JSONArray(prefs.getString("items", "[]")))
@@ -121,6 +150,7 @@ class Store(ctx: Context) {
         }
         boolKeys.forEach { if (settings.has(it)) e.putBoolean(it, settings.getBoolean(it)) }
         intKeys.forEach { if (settings.has(it)) e.putInt(it, settings.getInt(it)) }
+        if (settings.has("theme")) e.putInt("theme", Color.parseColor(settings.getString("theme"))) else e.remove("theme")
         e.putString("items", items.toString())
         e.putLong(IMPORTED, System.currentTimeMillis()) // MainActivity listens for this key
         e.apply()
@@ -158,8 +188,38 @@ object Apps {
     fun get(comp: String) = byComp[comp]
     fun forPkg(pkg: String) = byPkg[pkg]
 
+    /** The color a cell shows: the theme color if one is set, else the cell's own color. */
+    fun color(store: Store, pkg: String): Int = store.themeColor ?: ownColor(store, pkg)
+
     /** Priority: custom color → color derived from the icon → stable random (not too bright). */
-    fun color(store: Store, pkg: String): Int = store.customColor(pkg) ?: byPkg[pkg]?.autoColor ?: randomColor(pkg)
+    fun ownColor(store: Store, pkg: String): Int = store.customColor(pkg) ?: byPkg[pkg]?.autoColor ?: randomColor(pkg)
+
+    // ---- folder icons: an emoji, made white the same way as app icons -------------------------
+
+    @Volatile private var res: Resources? = null
+    @Volatile private var px = 0
+    private val emojiIcons = HashMap<String, Pair<Bitmap, Bitmap>>() // emoji -> (white, original)
+
+    /** Icon and label for a folder cell; null until the apps have loaded once. */
+    fun folderEntry(item: Item): AppEntry? {
+        val r = res ?: return null
+        val e = item.emoji.ifEmpty { "🙂" }
+        val (white, original) = synchronized(emojiIcons) {
+            emojiIcons.getOrPut(e) {
+                val b = emojiBitmap(e, px)
+                (auto(BitmapDrawable(r, b), px).first) to b
+            }
+        }
+        return AppEntry(item.comp, item.name.ifEmpty { "Folder" }, white, original, null)
+    }
+
+    private fun emojiBitmap(e: String, size: Int): Bitmap {
+        val b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = size * 0.78f; textAlign = Paint.Align.CENTER }
+        val fm = p.fontMetrics
+        Canvas(b).drawText(e, size / 2f, size / 2f - (fm.ascent + fm.descent) / 2f, p)
+        return b
+    }
 
     private fun randomColor(pkg: String): Int {
         val r = Random(pkg.hashCode())
@@ -171,6 +231,7 @@ object Apps {
     fun load(ctx: Context, store: Store) {
         val la = ctx.getSystemService(LauncherApps::class.java)
         val size = iconSize(ctx)
+        res = ctx.resources; px = size
         val l = la.getActivityList(null, Process.myUserHandle())
             .filter { it.componentName.packageName != ctx.packageName }
             .map { info ->

@@ -89,11 +89,15 @@ private val PALETTE = listOf(
 private val HEX = Regex("#?[0-9a-fA-F]{6}")
 
 /** Pick a custom cell color for a package (swatch or any hex), or go back to automatic. */
-fun colorDialog(ctx: Context, store: Store, pkg: String, done: () -> Unit) {
+fun colorDialog(ctx: Context, store: Store, pkg: String, done: () -> Unit) =
+    colorPicker(ctx, "Cell color", Apps.ownColor(store, pkg), "Automatic") { c -> store.setCustomColor(pkg, c); done() }
+
+/** Swatches plus any hex color; [noneLabel] picks null (automatic, no theme, …). */
+fun colorPicker(ctx: Context, title: String, current: Int, noneLabel: String, onPick: (Int?) -> Unit) {
     val dp = ctx.resources.displayMetrics.density
     val m = (4 * dp).toInt()
     lateinit var dialog: AlertDialog
-    fun pick(c: Int) { store.setCustomColor(pkg, c); dialog.dismiss(); done() }
+    fun pick(c: Int) { dialog.dismiss(); onPick(c) }
 
     val grid = GridLayout(ctx).apply { columnCount = 6 }
     for (c in PALETTE) grid.addView(View(ctx).apply {
@@ -101,7 +105,6 @@ fun colorDialog(ctx: Context, store: Store, pkg: String, done: () -> Unit) {
         setOnClickListener { pick(c) }
     }, GridLayout.LayoutParams().apply { width = (40 * dp).toInt(); height = width; setMargins(m, m, m, m) })
 
-    val current = Apps.color(store, pkg)
     val preview = View(ctx).apply { background = Squircle(current) }
     val use = Button(ctx).apply { text = "Use" }
     val field = EditText(ctx).apply {
@@ -134,8 +137,8 @@ fun colorDialog(ctx: Context, store: Store, pkg: String, done: () -> Unit) {
         addView(grid, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { gravity = Gravity.CENTER_HORIZONTAL })
         addView(hexRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
     }
-    dialog = AlertDialog.Builder(ctx).setTitle("Cell color").setView(ScrollView(ctx).apply { addView(column) })
-        .setNeutralButton("Automatic") { _, _ -> store.setCustomColor(pkg, null); done() }
+    dialog = AlertDialog.Builder(ctx).setTitle(title).setView(ScrollView(ctx).apply { addView(column) })
+        .setNeutralButton(noneLabel) { _, _ -> onPick(null) }
         .setNegativeButton("Cancel", null)
         .show()
 }

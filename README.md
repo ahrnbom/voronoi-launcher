@@ -64,9 +64,15 @@ binaries or services.
   up. The search ignores case and accents, and Enter opens the first match. Long-press an icon
   and drag it onto the surface.
 - Swipe down while already at the top of the surface to open notifications.
-- New widgets (edit → **+ widget**) go to the bottom of the surface, below every other cell;
-  the view scrolls there and the cell pulses briefly.
-- **settings**: app names, padding between cells, white/original icons, animation length,
+- New widgets (edit → **+ widget**, which shows previews) go to the bottom of the surface, below
+  every other cell; the view scrolls there and the cell pulses briefly.
+- **Folders**: edit → **+ folder** adds one at the bottom, with a random color and a 🙂 icon.
+  Tap a folder to open it: tap its icon to pick any emoji (made white like app icons), tap its
+  name to rename it, tap an app to open it, long-press an app to remove it from the folder. To add
+  apps, long-press them in the app drawer and drop them on the folder. A folder gets a white rim
+  when an app inside it has notifications.
+- **settings**: app names, padding between cells, white/original icons, theme color (one color
+  for every cell; each cell's own color comes back when it's off), animation length,
   swipe-down for notifications, white rims for apps with notifications, per-app cell colors
   (swatches or any hex), layout export/import, version and a link to the source.
 
@@ -80,6 +86,7 @@ binaries or services.
 | `IconMath.kt` | Pixel math for white icons (plate peeling, brightness split), no Android graphics needed |
 | `LaunchOverlay.kt` | The open/close animation layer |
 | `NotifListener.kt` | Which apps have notifications (for the white rims) |
+| `Folders.kt` | The folder pop-up: app grid, rename, emoji icon |
 | `MainActivity.kt` | Layout, bottom bar, app grid + search, widget binding, layout import, persistence glue |
 | `SettingsActivity.kt`, `Ui.kt` | Settings page, squircle drawable, color picker |
 

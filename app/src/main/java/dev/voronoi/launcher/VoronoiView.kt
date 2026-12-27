@@ -77,6 +77,9 @@ class VoronoiView(ctx: Context, private val host: Host) : ViewGroup(ctx) {
     private var captions = arrayOfNulls<String>(0)
     private var captionY = FloatArray(0)
     private var colors = IntArray(0)
+    private var entries = arrayOfNulls<AppEntry>(0)          // icon + label per cell, looked up in compute()
+    private var folderPkgs = arrayOfNulls<Set<String>>(0)    // packages inside each folder (for rims)
+    private var dropTarget = -1                               // folder an app is being dragged onto
     private var rims = emptyList<Path>()           // white inner rim (notifications, new-widget pulse)
     private val reported = SparseLongArray()       // widget id -> last size sent (w << 32 | h)
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -100,9 +103,9 @@ class VoronoiView(ctx: Context, private val host: Host) : ViewGroup(ctx) {
     fun center(k: Int) = centers.getOrNull(k)
     fun iconBox(k: Int) = icons.getOrNull(k)
     fun cellColor(k: Int) = colors.getOrElse(k) { Color.BLACK }
-    fun iconBitmap(k: Int): Bitmap? = host.items.getOrNull(k)?.let { entry(it) }?.let { if (whiteIcons) it.white else it.original }
+    fun iconBitmap(k: Int): Bitmap? = entries.getOrNull(k)?.let { if (whiteIcons) it.white else it.original }
 
-    private fun entry(item: Item) = Apps.get(item.comp) ?: Apps.forPkg(item.pkg)
+    private fun entry(item: Item) = if (item.folder) Apps.folderEntry(item) else Apps.get(item.comp) ?: Apps.forPkg(item.pkg)
 
     private fun desiredHeight(w: Int) =
         max(minH.toFloat(), ((host.items.maxOfOrNull { it.y } ?: 0f) + 0.22f) * w).toInt()
@@ -124,6 +127,8 @@ class VoronoiView(ctx: Context, private val host: Host) : ViewGroup(ctx) {
         }
         inner = items.indices.map { innerRect(it) }
         colors = IntArray(n) { host.color(items[it].pkg) }
+        entries = Array(n) { entry(items[it]) }
+        folderPkgs = Array(n) { k -> if (items[k].folder) items[k].apps.map { it.substringBefore('/') }.toSet() else null }
         icons = arrayOfNulls<RectF>(n); captions = arrayOfNulls<String>(n); captionY = FloatArray(n)
         text.textSize = labelPx
         for (k in 0 until n) layoutIcon(k)
@@ -140,7 +145,7 @@ class VoronoiView(ctx: Context, private val host: Host) : ViewGroup(ctx) {
     private fun layoutIcon(k: Int) {
         val item = host.items[k]; val p = polys[k]; val ctr = centers[k]
         if (p.size < 6) return
-        val e = entry(item)
+        val e = entries[k]
         val (side, label) = when {
             !item.widget -> (inner[k]?.width() ?: return) to (if (labels) e?.label else null)
             inner[k] == null -> Geo.innerRect(p, ctr.x, ctr.y, 1f).width() to "too small for widget"
@@ -206,9 +211,11 @@ class VoronoiView(ctx: Context, private val host: Host) : ViewGroup(ctx) {
             if (k >= polys.size || polys[k].size < 6) continue
             fill.color = colors[k]; c.drawPath(paths[k], fill)
             if (k == dragIdx) { fill.color = 0x33FFFFFF; c.drawPath(paths[k], fill) }
-            if (items[k].pkg in notified) { rimPaint.alpha = 255; c.drawPath(rims[k], rimPaint) }
+            val inside = folderPkgs[k]
+            val lit = if (inside == null) items[k].pkg in notified else inside.any { it in notified }
+            if (lit) { rimPaint.alpha = 255; c.drawPath(rims[k], rimPaint) }
             val box = icons[k] ?: continue
-            val e = entry(items[k]) ?: continue
+            val e = entries[k] ?: continue
             c.drawBitmap(if (whiteIcons) e.white else e.original, null, box, bmp)
             captions[k]?.let { c.drawText(it, box.centerX(), captionY[k], text) }
         }
@@ -219,6 +226,10 @@ class VoronoiView(ctx: Context, private val host: Host) : ViewGroup(ctx) {
         super.dispatchDraw(c)
         val items = host.items
         val hk = flashItem?.let { items.indexOf(it) } ?: -1
+        if (dropTarget in rims.indices) {
+            fill.color = 0x40FFFFFF; c.drawPath(paths[dropTarget], fill)
+            rimPaint.alpha = 255; c.drawPath(rims[dropTarget], rimPaint)
+        }
         if (hk >= 0 && hk < rims.size) {
             val a = sin(flash * 3 * PI.toFloat()).let { it * it }   // three pulses
             fill.color = Color.argb((70 * a).toInt(), 255, 255, 255); c.drawPath(paths[hk], fill)
@@ -237,6 +248,8 @@ class VoronoiView(ctx: Context, private val host: Host) : ViewGroup(ctx) {
     private var flashItem: Item? = null
     private var flash = 0f
 
+    private fun setDropTarget(k: Int) { if (k != dropTarget) { dropTarget = k; invalidate() } }
+
     /** Pulses a cell (e.g. a newly added widget) so it's easy to spot. */
     fun highlight(item: Item) {
         flashItem = item
@@ -253,7 +266,7 @@ class VoronoiView(ctx: Context, private val host: Host) : ViewGroup(ctx) {
     // ---- touch -------------------------------------------------------------------------------
 
     /** The cell under a point is simply the nearest core (that's what a Voronoi diagram is). */
-    private fun cellAt(x: Float, y: Float) =
+    fun cellAt(x: Float, y: Float) =
         host.items.indices.minByOrNull { hypot(host.items[it].x * width - x, host.items[it].y * width - y) }
 
     private val gestures = GestureDetector(ctx, object : GestureDetector.SimpleOnGestureListener() {
@@ -373,11 +386,13 @@ class VoronoiView(ctx: Context, private val host: Host) : ViewGroup(ctx) {
         when (e.action) {
             DragEvent.ACTION_DRAG_STARTED -> return e.clipDescription?.label?.toString() == DRAG_LABEL
             DragEvent.ACTION_DRAG_LOCATION -> scroller?.let { sv ->
+                setDropTarget(cellAt(e.x, e.y)?.takeIf { host.items[it].folder } ?: -1)
                 val vy = e.y - sv.scrollY; val zone = 72 * dp
                 if (vy < zone) sv.scrollBy(0, -(16 * dp).toInt())
                 else if (vy > sv.height - sv.paddingTop - zone) sv.scrollBy(0, (16 * dp).toInt())
             }
-            DragEvent.ACTION_DROP -> host.onDrop(e.clipData.getItemAt(0).text.toString(), e.x, e.y)
+            DragEvent.ACTION_DROP -> { setDropTarget(-1); host.onDrop(e.clipData.getItemAt(0).text.toString(), e.x, e.y) }
+            DragEvent.ACTION_DRAG_EXITED, DragEvent.ACTION_DRAG_ENDED -> setDropTarget(-1)
         }
         return true
     }

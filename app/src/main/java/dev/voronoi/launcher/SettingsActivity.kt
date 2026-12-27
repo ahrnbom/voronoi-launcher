@@ -43,6 +43,26 @@ class SettingsActivity : Activity() {
         header("Cells")
         slider("Padding between cells", 0, 16, 1, store.gapPx, { "$it px" }) { store.gapPx = it }
         row("White icons (off: original icons)", toggle(store.whiteIcons) { store.whiteIcons = it })
+        val themeSwatch = View(this)
+        val themeLabel = label("", 16f, grey)
+        fun showTheme() {
+            val t = store.themeColor
+            themeSwatch.background = if (t != null) Squircle(t) else Squircle(stroke = grey, strokeWidth = 1.5f * dp)
+            themeLabel.text = if (t != null) Store.hex(t) else "off"
+            themeLabel.setPadding(0, 0, (10 * dp).toInt(), 0)
+        }
+        showTheme()
+        row("Theme color", LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(themeLabel)
+            addView(themeSwatch, (28 * dp).toInt(), (28 * dp).toInt())
+        }).setOnClickListener {
+            colorPicker(this, "Theme color", store.themeColor ?: Color.parseColor("#7B2D4B"), "No theme") { c ->
+                store.themeColor = c
+                showTheme()
+            }
+        }
+        col.addView(label("One color for every cell. Each cell's own color comes back when the theme is off.", 13f, grey))
 
         header("Behavior")
         slider("Open/close animation", 0, 1000, 50, store.animMs, { if (it == 0) "off" else "$it ms" }) { store.animMs = it }
@@ -58,12 +78,13 @@ class SettingsActivity : Activity() {
         col.addView(label("Needs notification access. If Android says it's a restricted setting, open App info → ⋮ → Allow restricted settings, then try again.", 13f, grey))
 
         header("Cell colors")
-        col.addView(label("Tap an app to choose its color. Without a custom color, it's taken from the app's icon, or picked at random.", 13f, grey))
-        val pkgs = store.items().map { it.pkg }.distinct().sortedBy { (Apps.forPkg(it)?.label ?: it).lowercase() }
+        col.addView(label("Tap an app to choose its color. Without a custom color, it's taken from the app's icon, or picked at random. While a theme color is on, these colors are kept but not shown.", 13f, grey))
+        val names = store.items().associate { it.pkg to (if (it.folder) "📁 " + it.name.ifEmpty { "Folder" } else Apps.forPkg(it.pkg)?.label ?: it.pkg) }
+        val pkgs = names.keys.sortedBy { names[it]!!.lowercase() }
         val colors = GridLayout(this).apply { columnCount = 2 }
         for (pkg in pkgs) {
-            val swatch = View(this).apply { background = Squircle(Apps.color(store, pkg)) }
-            val name = label(Apps.forPkg(pkg)?.label ?: pkg, 15f).apply {
+            val swatch = View(this).apply { background = Squircle(Apps.ownColor(store, pkg)) }
+            val name = label(names[pkg]!!, 15f).apply {
                 maxLines = 1; ellipsize = TextUtils.TruncateAt.END
                 setPadding((10 * dp).toInt(), 0, (8 * dp).toInt(), 0)
             }
@@ -74,7 +95,7 @@ class SettingsActivity : Activity() {
                 addView(name, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             }
             cell.setOnClickListener {
-                colorDialog(this, store, pkg) { swatch.background = Squircle(Apps.color(store, pkg)) }
+                colorDialog(this, store, pkg) { swatch.background = Squircle(Apps.ownColor(store, pkg)) }
             }
             // Two equal columns: width 0 + column weight 1.
             colors.addView(cell, GridLayout.LayoutParams(GridLayout.spec(GridLayout.UNDEFINED), GridLayout.spec(GridLayout.UNDEFINED, 1f)).apply { width = 0 })

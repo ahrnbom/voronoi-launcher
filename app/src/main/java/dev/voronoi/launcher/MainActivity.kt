@@ -37,6 +37,8 @@ import android.widget.FrameLayout
 import android.widget.GridView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ListView
+import android.widget.RemoteViews
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -60,6 +62,7 @@ class MainActivity : Activity(), VoronoiView.Host {
     private lateinit var search: EditText
     private lateinit var editBtn: TextView
     private lateinit var midBtn: TextView
+    private lateinit var settingsBtn: TextView
     private lateinit var awm: AppWidgetManager
     private lateinit var widgetHost: AppWidgetHost
     private val launcherApps by lazy { getSystemService(LauncherApps::class.java) }
@@ -175,7 +178,7 @@ class MainActivity : Activity(), VoronoiView.Host {
             if (e.actionMasked == MotionEvent.ACTION_UP) { appsTapAt = e.eventTime; appsTapX = e.rawX; appsTapY = e.rawY }
             false
         }
-        val settingsBtn = button("settings") { startActivity(Intent(this, SettingsActivity::class.java)) }
+        settingsBtn = button("settings") { if (voronoi.editMode) addFolder() else startActivity(Intent(this, SettingsActivity::class.java)) }
         val bar = LinearLayout(this).apply {
             for (b in listOf(editBtn, midBtn, settingsBtn))
                 addView(b, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { setMargins(px(8f), 0, px(8f), 0) })
@@ -370,6 +373,7 @@ class MainActivity : Activity(), VoronoiView.Host {
         voronoi.editMode = on
         editBtn.text = if (on) "done" else "edit"
         midBtn.text = if (on) "+ widget" else "apps"
+        settingsBtn.text = if (on) "+ folder" else "settings"
         if (on) Toast.makeText(this, "Hold a cell briefly, then drag to move its core", Toast.LENGTH_SHORT).show()
         else store.save(items)
     }
@@ -412,9 +416,13 @@ class MainActivity : Activity(), VoronoiView.Host {
     }
 
     /** Drop cells whose app or widget provider was uninstalled. */
+    /** Drop cells whose app or widget provider was uninstalled, and uninstalled apps from folders. */
     private fun prune() {
         if (Apps.list.isEmpty()) return
-        items.filter { if (it.widget) awm.getAppWidgetInfo(it.widgetId) == null else Apps.forPkg(it.pkg) == null }
+        var changed = false
+        for (f in items) if (f.folder && f.apps.removeAll { Apps.get(it) == null }) changed = true
+        if (changed) store.save(items)
+        items.filter { !it.folder && if (it.widget) awm.getAppWidgetInfo(it.widgetId) == null else Apps.forPkg(it.pkg) == null }
             .forEach { remove(it) }
     }
 
@@ -462,6 +470,7 @@ class MainActivity : Activity(), VoronoiView.Host {
     override fun onTap(index: Int) {
         if (launchOverlay.busy) return
         val item = items[index]
+        if (item.folder) { openFolder(item); return }
         val entry = (if (item.widget) Apps.forPkg(item.pkg) else Apps.get(item.comp) ?: Apps.forPkg(item.pkg)) ?: return
         // Animation off (here or system-wide): no overlay at all, so nothing flashes.
         if (store.animMs <= 0 || !ValueAnimator.areAnimatorsEnabled()) { launch(entry.comp, launchOptions()); return }
@@ -484,6 +493,7 @@ class MainActivity : Activity(), VoronoiView.Host {
     }
 
     override fun onLongPress(item: Item) {
+        if (item.folder) return folderMenu(item)
         val name = Apps.forPkg(item.pkg)?.label ?: item.pkg
         AlertDialog.Builder(this)
             .setTitle(if (item.widget) "$name widget" else name)
@@ -504,6 +514,14 @@ class MainActivity : Activity(), VoronoiView.Host {
     override fun onMoved() = store.save(items)
 
     override fun onDrop(comp: String, x: Float, y: Float) {
+        val target = voronoi.cellAt(x, y)?.let { items[it] }
+        if (target != null && target.folder) {
+            if (comp !in target.apps) target.apps += comp
+            store.save(items)
+            voronoi.refresh()
+            Toast.makeText(this, "Added to ${target.name.ifEmpty { "Folder" }}", Toast.LENGTH_SHORT).show()
+            return
+        }
         val w = voronoi.width.toFloat()
         items += Item(false, comp, -1, x / w + Random.nextFloat() * 1e-3f, y / w)
         store.save(items)
@@ -557,13 +575,60 @@ class MainActivity : Activity(), VoronoiView.Host {
         return true
     }
 
+    /** Widget picker with previews; rows (and their previews) are only built when scrolled into view. */
     private fun pickWidget() {
         val list = awm.installedProviders
             .map { (Apps.forPkg(it.provider.packageName)?.label ?: it.provider.packageName) + ": " + it.loadLabel(packageManager) to it }
             .sortedBy { it.first.lowercase() }
-        AlertDialog.Builder(this).setTitle("Add widget")
-            .setItems(list.map { it.first }.toTypedArray()) { _, i -> bindWidget(list[i].second) }
-            .show()
+        val rows = arrayOfNulls<View>(list.size)
+        val dialog = AlertDialog.Builder(this).setTitle("Add widget").setNegativeButton("Cancel", null).create()
+        val listView = ListView(this).apply {
+            divider = null
+            adapter = object : BaseAdapter() {
+                override fun getCount() = list.size
+                override fun getItem(i: Int) = list[i]
+                override fun getItemId(i: Int) = i.toLong()
+                override fun getView(i: Int, convert: View?, parent: ViewGroup) =
+                    rows[i] ?: widgetRow(list[i].first, list[i].second, parent).also { rows[i] = it }
+            }
+            setOnItemClickListener { _, _, i, _ -> dialog.dismiss(); bindWidget(list[i].second) }
+        }
+        dialog.setView(listView)
+        dialog.show()
+    }
+
+    private fun widgetRow(label: String, info: AppWidgetProviderInfo, parent: ViewGroup): View {
+        val px = { v: Float -> (v * dp).toInt() }
+        // Previews are only for looking at: swallow touches so the row gets the click.
+        val frame = object : FrameLayout(this) {
+            override fun onInterceptTouchEvent(e: MotionEvent) = true
+        }.apply {
+            background = Squircle(Apps.color(store, info.provider.packageName))
+            setPadding(px(8f), px(8f), px(8f), px(8f))
+        }
+        val w = info.minWidth.coerceIn(px(80f), px(280f)); val h = info.minHeight.coerceIn(px(48f), px(160f))
+        frame.addView(widgetPreview(info, frame), FrameLayout.LayoutParams(w, h, Gravity.CENTER))
+        val cells = if (info.targetCellWidth > 0 && info.targetCellHeight > 0) "  ${info.targetCellWidth}×${info.targetCellHeight}" else ""
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            setPadding(px(20f), px(10f), px(20f), px(10f))
+            addView(TextView(context).apply { text = label + cells; textSize = 15f; setPadding(0, 0, 0, px(6f)) })
+            addView(frame, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        }
+    }
+
+    /** Best available preview: generated (Android 15+), preview layout, preview image, app icon. */
+    private fun widgetPreview(info: AppWidgetProviderInfo, parent: ViewGroup): View {
+        try {
+            awm.getWidgetPreview(info.provider, info.profile, AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN)
+                ?.let { return it.apply(this, parent) }
+        } catch (e: Exception) { /* fall through */ }
+        if (info.previewLayout != 0) try {
+            return RemoteViews(info.provider.packageName, info.previewLayout).apply(this, parent)
+        } catch (e: Exception) { /* fall through */ }
+        val image = info.loadPreviewImage(this, 0) ?: info.loadIcon(this, 0)
+        return ImageView(this).apply { setImageDrawable(image); scaleType = ImageView.ScaleType.FIT_CENTER }
     }
 
     private fun bindWidget(info: AppWidgetProviderInfo) {
@@ -604,14 +669,26 @@ class MainActivity : Activity(), VoronoiView.Host {
         // Cell height we want, in screen widths. The cell reaches from halfway to the previous
         // bottom core down to the end of the surface, 0.22 widths below its own core.
         val need = max(0.4f, info.minHeight * 1.25f / w + 0.05f)
-        val bottom = items.maxOfOrNull { it.y }
-        val y = if (bottom == null) need else bottom + max(0.3f, 2 * (need - 0.22f))
-        val item = Item(true, info.provider.flattenToString(), id, 0.5f + Random.nextFloat() * 1e-3f, y)
+        val item = Item(true, info.provider.flattenToString(), id, 0.5f + Random.nextFloat() * 1e-3f, bottomY(need))
         items += item
         attachWidget(item)
         store.save(items)
-        val content = scroll.getChildAt(0)
-        content.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+        reveal(item)
+    }
+
+    /**
+     * Core y (in screen widths) for a new cell below all others, so that its full-width cell is
+     * about [need] tall: it reaches from halfway to the previous bottom core down to the end of
+     * the surface, 0.22 widths below its own core.
+     */
+    private fun bottomY(need: Float): Float {
+        val bottom = items.maxOfOrNull { it.y } ?: return need
+        return bottom + max(0.3f, 2 * (need - 0.22f))
+    }
+
+    /** After adding a cell: scroll to the bottom once laid out, and pulse it. */
+    private fun reveal(item: Item) {
+        scroll.getChildAt(0).addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
             override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int, oldL: Int, oldT: Int, oldR: Int, oldB: Int) {
                 v.removeOnLayoutChangeListener(this)
                 scroll.smoothScrollTo(0, v.height)
@@ -619,6 +696,42 @@ class MainActivity : Activity(), VoronoiView.Host {
             }
         })
         voronoi.refresh()
+    }
+
+    // ---- folders -----------------------------------------------------------------------------
+
+    /** New folder at the bottom, with a random color (none is stored) and a smiley. */
+    private fun addFolder() {
+        val item = Item.newFolder(0.5f + Random.nextFloat() * 1e-3f, bottomY(0.4f))
+        items += item
+        store.save(items)
+        reveal(item)
+    }
+
+    private fun openFolder(item: Item) {
+        FolderDialog(this, store, item,
+            changed = { store.save(items); voronoi.refresh() },
+            launch = { comp, from -> launch(comp, launchOptions(from)) },
+        ).show()
+    }
+
+    private fun folderMenu(item: Item) {
+        val name = item.name.ifEmpty { "Folder" }
+        AlertDialog.Builder(this)
+            .setTitle(name)
+            .setItems(arrayOf("Open", "Edit layout", "Cell color…", "Remove folder")) { _, which ->
+                when (which) {
+                    0 -> openFolder(item)
+                    1 -> setEdit(true)
+                    2 -> colorDialog(this, store, item.pkg) { applySettings() }
+                    3 -> AlertDialog.Builder(this)
+                        .setMessage("Remove the folder \"$name\"? The apps in it stay installed and in the app drawer.")
+                        .setPositiveButton("Remove") { _, _ -> remove(item) }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                }
+            }
+            .show()
     }
 
     private companion object { const val REQ_BIND = 1; const val REQ_CONFIG = 2 }
