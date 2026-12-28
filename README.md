@@ -53,7 +53,8 @@ binaries or services.
 - Tap a cell: the cell grows to fill the screen and the app opens; coming back plays it in reverse.
   Long-press a cell: edit layout, cell color, icon style, app info, remove.
 - **Icon style…** shows the app's icon made white in every available way (themed icon, logo on a
-  plate, logo on the background, silhouette, cut-out details, light/dark split, original colors) on the cell's
+  plate, logo on the background, silhouette, cut-out details, details only, details + outline,
+  light/dark split, original colors) on the cell's
   color. Tap one to use it for that app. The note under the previews says what kind of icon it is
   and why "Automatic" chose what it did; it can be selected and copied for bug reports.
 - **edit**: hold a cell for a moment, then drag. You are moving the cell's *core* (the dot);

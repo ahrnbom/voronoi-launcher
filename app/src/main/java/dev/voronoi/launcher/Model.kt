@@ -181,6 +181,8 @@ enum class IconStyle(val label: String) {
     PEEL_FULL("Logo on the background"),
     SILHOUETTE("Silhouette"),
     CUTOUT("Cut-out details"),
+    DETAILS("Details only"),
+    DETAILS_OUTLINE("Details + outline"),
     BRIGHTNESS("Light/dark split"),
     ORIGINAL("Original colors"),
 }
@@ -275,6 +277,8 @@ object Apps {
         IconStyle.PEEL_FULL -> IconMath.peel(pixels(full(d, size)), size).alpha?.let { white(it, size) }
         IconStyle.SILHOUETTE -> tint(layer(d, size))
         IconStyle.CUTOUT -> IconMath.cutout(pixels(layer(d, size)))?.let { white(it, size) }
+        IconStyle.DETAILS -> IconMath.details(pixels(layer(d, size)), size, false)?.let { white(it, size) }
+        IconStyle.DETAILS_OUTLINE -> IconMath.details(pixels(layer(d, size)), size, true)?.let { white(it, size) }
         IconStyle.BRIGHTNESS -> IconMath.brightness(pixels(full(d, size)))?.let { white(it, size) }
         IconStyle.ORIGINAL -> render(d, size)
     }

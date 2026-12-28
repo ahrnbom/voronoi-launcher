@@ -102,6 +102,32 @@ object IconMath {
         return if (cut < 0.02f * shape.size) null else out
     }
 
+    /**
+     * Strongly contrasting details inside a shape, without the shape itself: the eyes and mouth of
+     * 🙂, not its face. Gentle shading (gradients, highlights) doesn't count. With [outline], a clean
+     * outline of the shape is added, about 1/20 of the icon thick.
+     */
+    fun details(px: IntArray, size: Int, outline: Boolean): FloatArray? {
+        val n = px.size
+        val region = BooleanArray(n) { Color.alpha(px[it]) > 128 }
+        if (region.count { it } < 0.01f * n) return null
+        val rim = max(3, size / 24)        // anti-aliased (often darker) edge of the shape
+        val line = max(2, size / 20)       // outline thickness
+        val depth = edgeDepth(region, size, max(rim, line) + 1)
+        val inside = (0 until n).filter { region[it] && depth[it] > rim }
+        if (inside.isEmpty()) return null
+        val hist = IntArray(256); inside.forEach { hist[lum(px[it])]++ }
+        var acc = 0; var m = 0
+        while (m < 255 && acc + hist[m] <= inside.size / 2) { acc += hist[m]; m++ }   // median brightness
+        val out = FloatArray(n) {
+            if (!region[it] || depth[it] <= rim) 0f
+            else ((abs(lum(px[it]) - m) - 70) / 40f).coerceIn(0f, 1f) * Color.alpha(px[it])
+        }
+        if (out.count { it > 128 } < 0.005f * n) return null
+        if (outline) for (i in 0 until n) if (region[i] && depth[i] <= line) out[i] = max(out[i], Color.alpha(px[i]).toFloat())
+        return out
+    }
+
     /** True if a mask is a filled box-like shape (rectangle, rounded rectangle): a blank card. */
     fun isBoxy(alpha: FloatArray, size: Int): Boolean {
         var x0 = size; var y0 = size; var x1 = -1; var y1 = -1; var count = 0

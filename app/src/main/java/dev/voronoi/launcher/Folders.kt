@@ -101,7 +101,7 @@ class FolderDialog(
                     text = e.label; textSize = 12f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END
                     setTextColor(0xEEFFFFFF.toInt())
                     gravity = Gravity.CENTER; setPadding(0, px(4f), 0, 0)
-                }, px(68f), WRAP_CONTENT)
+                }, MATCH_PARENT, WRAP_CONTENT)
                 setOnClickListener { dialog.dismiss(); launch(e.comp, image) }
                 setOnLongClickListener {
                     AlertDialog.Builder(ctx).setTitle(e.label)
@@ -114,7 +114,9 @@ class FolderDialog(
                     true
                 }
             }
-            grid.addView(tile)
+            // Four equal columns across the full width (width 0 + column weight 1), icon centred.
+            grid.addView(tile, GridLayout.LayoutParams(GridLayout.spec(GridLayout.UNDEFINED), GridLayout.spec(GridLayout.UNDEFINED, 1f))
+                .apply { width = 0 })
         }
     }
 

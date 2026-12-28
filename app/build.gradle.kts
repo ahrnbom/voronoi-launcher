@@ -10,8 +10,8 @@ android {
         applicationId = "dev.voronoi.launcher"
         minSdk = 35
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.4.1"
+        versionCode = 9
+        versionName = "0.4.2"
     }
 
     // Release signing only when a keystore is provided (CI). F-Droid builds unsigned and signs itself.

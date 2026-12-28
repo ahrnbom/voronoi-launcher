@@ -1,0 +1,2 @@
+* Apps inside folders are spread evenly across four columns
+* Two new icon styles: "Details only" (e.g. just the eyes and mouth of a smiley) and "Details + outline" (the same with a clean outline of the shape)
