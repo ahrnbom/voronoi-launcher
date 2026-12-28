@@ -154,10 +154,9 @@ fun EditText.doAfterTextChanged(f: (CharSequence) -> Unit) = addTextChangedListe
  * Per-app icon style: every style rendered on the cell color, plus a line explaining what the
  * icon contains and why "Automatic" picks what it does (selectable, so it can be copied).
  */
-fun iconDialog(activity: Activity, store: Store, comp: String, done: () -> Unit) {
-    val pkg = comp.substringBefore('/')
+fun iconDialog(activity: Activity, store: Store, pkg: String, icon: () -> Drawable?, done: () -> Unit) {
     thread {
-        val d = Apps.icon(activity, comp) ?: return@thread
+        val d = icon() ?: return@thread
         val size = Apps.iconSize(activity)
         val previews = IconStyle.entries.map { it to Apps.styled(d, size, it) }
         val info = Apps.describe(d, size)

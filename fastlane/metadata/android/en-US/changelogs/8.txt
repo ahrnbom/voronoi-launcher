@@ -1,0 +1,4 @@
+* Folders: long-press a folder to rename it, change its emoji or pick its icon style (same styles as apps)
+* New folders get a ⭐ icon
+* Messages and tips now appear at the top of the screen instead of over the buttons; tips can be turned off in settings
+* Easier to read app names inside folders

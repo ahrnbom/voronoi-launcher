@@ -34,7 +34,8 @@ class Item(val widget: Boolean, val comp: String, var widgetId: Int, var x: Floa
     companion object {
         const val FOLDER = "folder:"
         fun newFolder(x: Float, y: Float) = Item(false, FOLDER + UUID.randomUUID().toString().take(8), -1, x, y)
-            .apply { name = "Folder"; emoji = "🙂" }
+            .apply { name = "Folder"; emoji = DEFAULT_EMOJI }
+        const val DEFAULT_EMOJI = "⭐"
     }
 }
 
@@ -62,6 +63,11 @@ class Store(ctx: Context) {
     var pullDown: Boolean
         get() = prefs.getBoolean("pullDown", true)
         set(v) = prefs.edit().putBoolean("pullDown", v).apply()
+
+    /** Short hints, e.g. what to do in edit mode or in a folder. */
+    var tips: Boolean
+        get() = prefs.getBoolean("tips", true)
+        set(v) = prefs.edit().putBoolean("tips", v).apply()
 
     /** White rim on cells of apps with notifications (needs notification access). */
     var notifRims: Boolean
@@ -112,7 +118,7 @@ class Store(ctx: Context) {
 
     // ---- layout files ----------------------------------------------------------------------
 
-    private val boolKeys = listOf("labels", "white", "pullDown", "notifs")
+    private val boolKeys = listOf("labels", "white", "pullDown", "notifs", "tips")
     private val intKeys = listOf("labelSp", "gap", "anim")
 
     /** Cells, custom colors and settings as human-readable JSON. */
@@ -198,19 +204,26 @@ object Apps {
 
     @Volatile private var res: Resources? = null
     @Volatile private var px = 0
-    private val emojiIcons = HashMap<String, Pair<Bitmap, Bitmap>>() // emoji -> (white, original)
+    @Volatile private var store: Store? = null
+    private val emojiIcons = HashMap<String, Pair<Bitmap, Bitmap>>() // "emoji|style" -> (white, original)
 
-    /** Icon and label for a folder cell; null until the apps have loaded once. */
+    /** Icon and label for a folder cell, in the folder's icon style; null until the apps have loaded once. */
     fun folderEntry(item: Item): AppEntry? {
-        val r = res ?: return null
-        val e = item.emoji.ifEmpty { "🙂" }
+        if (res == null) return null
+        val style = store?.iconStyle(item.pkg) ?: IconStyle.AUTO
         val (white, original) = synchronized(emojiIcons) {
-            emojiIcons.getOrPut(e) {
-                val b = emojiBitmap(e, px)
-                (auto(BitmapDrawable(r, b), px).first) to b
+            emojiIcons.getOrPut("${item.emoji}|$style") {
+                val d = emojiDrawable(item.emoji) ?: return null
+                (styled(d, px, style) ?: auto(d, px).first) to d.bitmap
             }
         }
         return AppEntry(item.comp, item.name.ifEmpty { "Folder" }, white, original, null)
+    }
+
+    /** A folder's emoji drawn as an icon-sized bitmap (the input for its icon styles). */
+    fun emojiDrawable(emoji: String): BitmapDrawable? {
+        val r = res ?: return null
+        return BitmapDrawable(r, emojiBitmap(emoji.ifEmpty { Item.DEFAULT_EMOJI }, px))
     }
 
     private fun emojiBitmap(e: String, size: Int): Bitmap {
@@ -231,7 +244,7 @@ object Apps {
     fun load(ctx: Context, store: Store) {
         val la = ctx.getSystemService(LauncherApps::class.java)
         val size = iconSize(ctx)
-        res = ctx.resources; px = size
+        res = ctx.resources; px = size; this.store = store
         val l = la.getActivityList(null, Process.myUserHandle())
             .filter { it.componentName.packageName != ctx.packageName }
             .map { info ->

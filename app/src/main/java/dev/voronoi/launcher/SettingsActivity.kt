@@ -67,6 +67,7 @@ class SettingsActivity : Activity() {
         header("Behavior")
         slider("Open/close animation", 0, 1000, 50, store.animMs, { if (it == 0) "off" else "$it ms" }) { store.animMs = it }
         row("Swipe down at the top opens notifications", toggle(store.pullDown) { store.pullDown = it })
+        row("Show tips", toggle(store.tips) { store.tips = it })
         row("White rim on apps with notifications", toggle(store.notifRims) { on ->
             store.notifRims = on
             NotifListener.sync(this, on)

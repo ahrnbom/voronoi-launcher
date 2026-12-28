@@ -18,7 +18,7 @@ import android.widget.TextView
 import java.text.BreakIterator
 
 private val SUGGESTED = listOf(
-    "🙂", "📁", "⭐", "❤️", "🏠", "💼", "💬", "🎵",
+    "⭐", "📁", "🙂", "❤️", "🏠", "💼", "💬", "🎵",
     "🎮", "📷", "🛒", "💰", "📚", "✈️", "🍔", "🛠️",
 )
 
@@ -57,6 +57,11 @@ class FolderDialog(
             orientation = LinearLayout.VERTICAL
             setPadding(px(20f), px(20f), px(20f), px(8f))
             addView(header)
+            if (store.tips) addView(TextView(ctx).apply {
+                text = "Tap the icon or the name to change them. Long-press the folder on the home screen for more options."
+                textSize = 13f; setTextColor(0xB3FFFFFF.toInt())
+                setPadding(0, px(10f), 0, 0)
+            })
             addView(grid, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = px(16f) })
         }
         refreshHeader()
@@ -77,7 +82,7 @@ class FolderDialog(
         if (apps.isEmpty()) {
             grid.addView(TextView(ctx).apply {
                 text = "Empty. Open the app drawer, long-press an app and drop it on this folder."
-                textSize = 14f; alpha = 0.7f
+                textSize = 14f; setTextColor(0xB3FFFFFF.toInt())
             }, GridLayout.LayoutParams(GridLayout.spec(0), GridLayout.spec(0, 4)).apply { width = px(260f) })
             return
         }
@@ -94,6 +99,7 @@ class FolderDialog(
                 addView(image, px(52f), px(52f))
                 addView(TextView(ctx).apply {
                     text = e.label; textSize = 12f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                    setTextColor(0xEEFFFFFF.toInt())
                     gravity = Gravity.CENTER; setPadding(0, px(4f), 0, 0)
                 }, px(68f), WRAP_CONTENT)
                 setOnClickListener { dialog.dismiss(); launch(e.comp, image) }
@@ -112,7 +118,7 @@ class FolderDialog(
         }
     }
 
-    private fun rename() {
+    fun rename() {
         val field = EditText(ctx).apply {
             setText(folder.name); setSelection(text.length)
             isSingleLine = true
@@ -130,7 +136,7 @@ class FolderDialog(
     }
 
     /** Any emoji: a few suggestions, or type/paste one (only the first character is kept). */
-    private fun pickEmoji() {
+    fun pickEmoji() {
         lateinit var picker: AlertDialog
         fun use(e: String) { folder.emoji = e; picker.dismiss(); changed(); refreshHeader() }
         val suggestions = GridLayout(ctx).apply { columnCount = 8 }

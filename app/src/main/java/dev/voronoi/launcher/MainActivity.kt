@@ -41,7 +41,6 @@ import android.widget.ListView
 import android.widget.RemoteViews
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 import android.window.OnBackInvokedDispatcher
 import java.text.Normalizer
 import kotlin.concurrent.thread
@@ -63,6 +62,7 @@ class MainActivity : Activity(), VoronoiView.Host {
     private lateinit var editBtn: TextView
     private lateinit var midBtn: TextView
     private lateinit var settingsBtn: TextView
+    private lateinit var banner: TextView
     private lateinit var awm: AppWidgetManager
     private lateinit var widgetHost: AppWidgetHost
     private val launcherApps by lazy { getSystemService(LauncherApps::class.java) }
@@ -230,9 +230,18 @@ class MainActivity : Activity(), VoronoiView.Host {
         }
         launchOverlay = LaunchOverlay(this)
 
+        banner = TextView(this).apply {
+            setTextColor(Color.WHITE); textSize = 14f
+            setPadding(px(18f), px(10f), px(18f), px(10f))
+            background = Squircle(0xEE202020.toInt(), 0x66FFFFFF, 1f * dp, 0.5f)
+            visibility = View.GONE
+            setOnClickListener { hideBanner.run() }
+        }
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
-            addView(scroll); addView(drawer); addView(launchOverlay)
+            addView(scroll); addView(drawer)
+            addView(banner, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+            addView(launchOverlay)
         }
         root.setOnApplyWindowInsetsListener { _, ins ->
             val s = ins.getInsets(WindowInsets.Type.systemBars())
@@ -240,6 +249,8 @@ class MainActivity : Activity(), VoronoiView.Host {
             scroll.setPadding(0, s.top + px(4f), 0, 0)          // the black strip under the status bar
             bar.setPadding(px(8f), px(28f), px(8f), s.bottom + px(28f))
             drawer.setPadding(px(8f), s.top + px(16f), px(8f), maxOf(s.bottom, ime.bottom))
+            (banner.layoutParams as FrameLayout.LayoutParams).setMargins(px(24f), s.top + px(12f), px(24f), 0)
+            banner.requestLayout()
             ins
         }
         // The cells fill at least the visible area above the button bar.
@@ -282,7 +293,7 @@ class MainActivity : Activity(), VoronoiView.Host {
             val sbm = getSystemService(StatusBarManager::class.java)
             StatusBarManager::class.java.getMethod("expandNotificationsPanel").invoke(sbm)
         } catch (e: Exception) {
-            Toast.makeText(this, "Couldn't open notifications on this device", Toast.LENGTH_SHORT).show()
+            message("Couldn't open notifications on this device")
         }
     }
 
@@ -300,6 +311,25 @@ class MainActivity : Activity(), VoronoiView.Host {
             if (swallow) return true
             return super.dispatchTouchEvent(e)
         }
+    }
+
+    private val hideBanner = Runnable {
+        banner.animate().alpha(0f).setDuration(200).withEndAction { banner.visibility = View.GONE }
+    }
+
+    /**
+     * A message at the top of the screen. (Toasts sit right on top of the buttons, and their
+     * position can't be changed any more.) Tips are skipped when they're turned off in settings.
+     */
+    private fun message(text: String, tip: Boolean = false, long: Boolean = false) {
+        if (tip && !store.tips) return
+        banner.removeCallbacks(hideBanner)
+        banner.animate().cancel()
+        banner.text = text
+        banner.alpha = 0f
+        banner.visibility = View.VISIBLE
+        banner.animate().alpha(1f).setDuration(150)
+        banner.postDelayed(hideBanner, if (long) 5000L else 3000L)
     }
 
     private fun button(label: String, onClick: () -> Unit) = TextView(this).apply {
@@ -374,8 +404,11 @@ class MainActivity : Activity(), VoronoiView.Host {
         editBtn.text = if (on) "done" else "edit"
         midBtn.text = if (on) "+ widget" else "apps"
         settingsBtn.text = if (on) "+ folder" else "settings"
-        if (on) Toast.makeText(this, "Hold a cell briefly, then drag to move its core", Toast.LENGTH_SHORT).show()
-        else store.save(items)
+        if (on) message("Hold a cell briefly, then drag its dot to reshape the cells. + widget and + folder add cells at the bottom.", tip = true, long = true)
+        else {
+            store.save(items)
+            banner.removeCallbacks(hideBanner); hideBanner.run()
+        }
     }
 
     private fun applySettings() {
@@ -443,7 +476,7 @@ class MainActivity : Activity(), VoronoiView.Host {
             launcherApps.startMainActivity(cn, Process.myUserHandle(), null, opts)
             true
         } catch (e: Exception) {
-            Toast.makeText(this, "Can't open this app", Toast.LENGTH_SHORT).show()
+            message("Can't open this app")
             false
         }
     }
@@ -501,7 +534,7 @@ class MainActivity : Activity(), VoronoiView.Host {
                 when (which) {
                     0 -> setEdit(true)
                     1 -> colorDialog(this, store, item.pkg) { applySettings() }
-                    2 -> iconDialog(this, store, Apps.forPkg(item.pkg)?.comp ?: item.comp) { loadApps() }
+                    2 -> iconDialog(this, store, item.pkg, { Apps.icon(this, Apps.forPkg(item.pkg)?.comp ?: item.comp) }) { loadApps() }
                     3 -> ComponentName.unflattenFromString(item.comp)?.let {
                         launcherApps.startAppDetailsActivity(it, Process.myUserHandle(), null, null)
                     }
@@ -519,7 +552,7 @@ class MainActivity : Activity(), VoronoiView.Host {
             if (comp !in target.apps) target.apps += comp
             store.save(items)
             voronoi.refresh()
-            Toast.makeText(this, "Added to ${target.name.ifEmpty { "Folder" }}", Toast.LENGTH_SHORT).show()
+            message("Added to ${target.name.ifEmpty { "Folder" }}")
             return
         }
         val w = voronoi.width.toFloat()
@@ -556,7 +589,7 @@ class MainActivity : Activity(), VoronoiView.Host {
         store.save(items)
         prune()
         applySettings()
-        if (skipped > 0) Toast.makeText(this, "Layout imported. Add $skipped widget(s) again with edit → + widget", Toast.LENGTH_LONG).show()
+        if (skipped > 0) message("Layout imported. Add $skipped widget(s) again with edit → + widget", long = true)
     }
 
     private fun rebind(item: Item, cn: ComponentName?): Boolean {
@@ -708,23 +741,26 @@ class MainActivity : Activity(), VoronoiView.Host {
         reveal(item)
     }
 
-    private fun openFolder(item: Item) {
-        FolderDialog(this, store, item,
-            changed = { store.save(items); voronoi.refresh() },
-            launch = { comp, from -> launch(comp, launchOptions(from)) },
-        ).show()
-    }
+    private fun folderDialog(item: Item) = FolderDialog(this, store, item,
+        changed = { store.save(items); voronoi.refresh() },
+        launch = { comp, from -> launch(comp, launchOptions(from)) },
+    )
+
+    private fun openFolder(item: Item) = folderDialog(item).show()
 
     private fun folderMenu(item: Item) {
         val name = item.name.ifEmpty { "Folder" }
         AlertDialog.Builder(this)
             .setTitle(name)
-            .setItems(arrayOf("Open", "Edit layout", "Cell color…", "Remove folder")) { _, which ->
+            .setItems(arrayOf("Open", "Rename…", "Change emoji…", "Icon style…", "Cell color…", "Edit layout", "Remove folder")) { _, which ->
                 when (which) {
                     0 -> openFolder(item)
-                    1 -> setEdit(true)
-                    2 -> colorDialog(this, store, item.pkg) { applySettings() }
-                    3 -> AlertDialog.Builder(this)
+                    1 -> folderDialog(item).rename()
+                    2 -> folderDialog(item).pickEmoji()
+                    3 -> iconDialog(this, store, item.pkg, { Apps.emojiDrawable(item.emoji) }) { voronoi.refresh() }
+                    4 -> colorDialog(this, store, item.pkg) { applySettings() }
+                    5 -> setEdit(true)
+                    6 -> AlertDialog.Builder(this)
                         .setMessage("Remove the folder \"$name\"? The apps in it stay installed and in the app drawer.")
                         .setPositiveButton("Remove") { _, _ -> remove(item) }
                         .setNegativeButton("Cancel", null)
