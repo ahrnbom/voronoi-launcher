@@ -7,6 +7,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
@@ -29,7 +30,7 @@ class LaunchOverlay(ctx: Context) : View(ctx) {
     private val shown = Path()
     private val scaler = Matrix()
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val bmp = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val bmp = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { color = Color.WHITE } // alpha-only icons draw in this color
     private val iconBox = RectF()
     private var icon: Bitmap? = null
     private var cx = 0f

@@ -16,6 +16,7 @@ import android.graphics.drawable.Drawable
 import android.os.Process
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.Normalizer
 import java.util.UUID
 import kotlin.random.Random
 
@@ -24,7 +25,7 @@ import kotlin.random.Random
  * [comp] is an app component, a widget provider, or "folder:<id>" for a folder.
  */
 class Item(val widget: Boolean, val comp: String, var widgetId: Int, var x: Float, var y: Float) {
-    val pkg get() = comp.substringBefore('/')
+    val pkg = comp.substringBefore('/') // stored: it's read while drawing
     val folder get() = comp.startsWith(FOLDER)
     // Folders only:
     var name = ""
@@ -169,9 +170,15 @@ class Store(ctx: Context) {
     }
 }
 
+/** [white] is usually an alpha-only bitmap (see [setIcon]); [original] is the full-color icon. */
 class AppEntry(val comp: String, val label: String, val white: Bitmap, val original: Bitmap, val autoColor: Int?) {
-    val pkg get() = comp.substringBefore('/')
+    val pkg = comp.substringBefore('/')
+    val searchKey = searchKey(label) // computed once, in the background
 }
+
+/** Lowercase without accents, for app search. */
+fun searchKey(s: CharSequence) =
+    Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "").lowercase()
 
 /** How an app's icon becomes a white glyph; chosen per app from the long-press menu. */
 enum class IconStyle(val label: String) {
@@ -241,20 +248,29 @@ object Apps {
         return Color.HSVToColor(floatArrayOf(r.nextFloat() * 360, 0.45f + r.nextFloat() * 0.3f, 0.35f + r.nextFloat() * 0.25f))
     }
 
-    fun iconSize(ctx: Context) = (ctx.resources.displayMetrics.density * 64).toInt()
+    /** Icons are never drawn bigger than 56dp, so that's the size they're made at. */
+    fun iconSize(ctx: Context) = (ctx.resources.displayMetrics.density * 56).toInt()
 
-    fun load(ctx: Context, store: Store) {
+    /**
+     * Lists the installed apps. Icon processing is the expensive part, so with [only] set, just
+     * those packages' icons are made again; every other app keeps the icon it already has.
+     */
+    fun load(ctx: Context, store: Store, only: Set<String>? = null) {
         val la = ctx.getSystemService(LauncherApps::class.java)
         val size = iconSize(ctx)
         res = ctx.resources; px = size; this.store = store
+        val old = byComp
         val l = la.getActivityList(null, Process.myUserHandle())
             .filter { it.componentName.packageName != ctx.packageName }
             .map { info ->
-                val d = info.getIcon(0)
-                val orig = render(d, size)
+                val comp = info.componentName.flattenToString()
                 val pkg = info.componentName.packageName
-                val white = styled(d, size, store.iconStyle(pkg)) ?: auto(d, size).first
-                AppEntry(info.componentName.flattenToString(), info.label.toString(), white, orig, primaryColor(orig))
+                old[comp]?.takeIf { only != null && pkg !in only } ?: run {
+                    val d = info.getIcon(0)
+                    val orig = render(d, size)
+                    val white = styled(d, size, store.iconStyle(pkg)) ?: auto(d, size).first
+                    AppEntry(comp, info.label.toString(), white, orig, primaryColor(orig))
+                }
             }
             .sortedBy { it.label.lowercase() }
         byComp = l.associateBy { it.comp }
@@ -355,17 +371,17 @@ object Apps {
 
     private fun pixels(b: Bitmap) = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
 
+    /**
+     * White icons are stored as alpha-only bitmaps (1 byte per pixel instead of 4): the white
+     * comes from the paint (cells) or a tint ([setIcon]) when they're drawn.
+     */
     private fun white(alpha: FloatArray, size: Int): Bitmap {
         val b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         b.setPixels(IntArray(alpha.size) { Color.argb(alpha[it].toInt().coerceIn(0, 255), 255, 255, 255) }, 0, size, 0, 0, size, size)
-        return b
+        return b.extractAlpha()
     }
 
-    private fun tint(b: Bitmap): Bitmap {
-        val out = Bitmap.createBitmap(b.width, b.height, Bitmap.Config.ARGB_8888)
-        Canvas(out).drawBitmap(b, 0f, 0f, Paint().apply { colorFilter = PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN) })
-        return out
-    }
+    private fun tint(b: Bitmap): Bitmap = b.extractAlpha()
 
     /** Dominant saturated hue of the full icon, or null for greyscale icons. */
     private fun primaryColor(b: Bitmap): Int? {

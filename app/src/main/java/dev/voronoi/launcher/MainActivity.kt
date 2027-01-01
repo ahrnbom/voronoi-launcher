@@ -42,8 +42,7 @@ import android.widget.RemoteViews
 import android.widget.ScrollView
 import android.widget.TextView
 import android.window.OnBackInvokedDispatcher
-import java.text.Normalizer
-import kotlin.concurrent.thread
+import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
@@ -86,11 +85,29 @@ class MainActivity : Activity(), VoronoiView.Host {
     }
 
     private val appsChanged = object : LauncherApps.Callback() {
-        override fun onPackageRemoved(p: String, u: UserHandle) = loadApps()
-        override fun onPackageAdded(p: String, u: UserHandle) = loadApps()
-        override fun onPackageChanged(p: String, u: UserHandle) = loadApps()
-        override fun onPackagesAvailable(p: Array<String>, u: UserHandle, r: Boolean) = loadApps()
-        override fun onPackagesUnavailable(p: Array<String>, u: UserHandle, r: Boolean) = loadApps()
+        override fun onPackageRemoved(p: String, u: UserHandle) = packagesChanged(p)
+        override fun onPackageAdded(p: String, u: UserHandle) = packagesChanged(p)
+        override fun onPackageChanged(p: String, u: UserHandle) = packagesChanged(p)
+        override fun onPackagesAvailable(p: Array<String>, u: UserHandle, r: Boolean) = packagesChanged(*p)
+        override fun onPackagesUnavailable(p: Array<String>, u: UserHandle, r: Boolean) = packagesChanged(*p)
+    }
+
+    // Icon work runs on one background thread, one job at a time. Package changes that happen
+    // while the launcher isn't visible (app updates overnight, say) are saved up and handled
+    // together when it comes back, instead of waking the CPU for each one.
+    private val worker = Executors.newSingleThreadExecutor()
+    private val changedPkgs = mutableSetOf<String>()
+    private var visible = false
+
+    private fun packagesChanged(vararg p: String) {
+        changedPkgs += p
+        if (visible) flushChanges()
+    }
+
+    private fun flushChanges() {
+        if (changedPkgs.isEmpty()) return
+        loadApps(changedPkgs.toSet())
+        changedPkgs.clear()
     }
 
     override fun onCreate(state: Bundle?) {
@@ -109,6 +126,8 @@ class MainActivity : Activity(), VoronoiView.Host {
 
     override fun onStart() {
         super.onStart()
+        visible = true
+        flushChanges()
         widgetHost.startListening()
         NotifListener.onChange = { showNotifications() }
         showNotifications()
@@ -116,6 +135,7 @@ class MainActivity : Activity(), VoronoiView.Host {
 
     override fun onStop() {
         super.onStop()
+        visible = false
         if (returning) leftSinceLaunch = true
         widgetHost.stopListening()
         NotifListener.onChange = null
@@ -148,6 +168,7 @@ class MainActivity : Activity(), VoronoiView.Host {
     override fun onDestroy() {
         launcherApps.unregisterCallback(appsChanged)
         store.prefs.unregisterOnSharedPreferenceChangeListener(prefListener)
+        worker.shutdown()
         super.onDestroy()
     }
 
@@ -360,7 +381,7 @@ class MainActivity : Activity(), VoronoiView.Host {
             }
             val e = drawerApps[i]
             (v.getChildAt(0) as ImageView).apply {
-                setImageBitmap(if (store.whiteIcons) e.white else e.original)
+                setIcon(if (store.whiteIcons) e.white else e.original)
                 background = if (store.whiteIcons) Squircle(Apps.color(store, e.pkg)) else null
             }
             (v.getChildAt(1) as TextView).text = e.label
@@ -368,17 +389,12 @@ class MainActivity : Activity(), VoronoiView.Host {
         }
     }
 
-    private fun normalize(s: CharSequence) =
-        Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "").lowercase()
-
     /** Case- and accent-insensitive substring match; names starting with the query come first. */
     private fun filterApps() {
-        val q = normalize(search.text.trim())
+        val q = searchKey(search.text.trim())
         drawerApps = if (q.isEmpty()) Apps.list else Apps.list
-            .map { it to normalize(it.label) }
-            .filter { q in it.second }
-            .sortedBy { !it.second.startsWith(q) }
-            .map { it.first }
+            .filter { q in it.searchKey }
+            .sortedBy { !it.searchKey.startsWith(q) }
         drawerAdapter.notifyDataSetChanged()
         grid.setSelection(0)
     }
@@ -425,9 +441,10 @@ class MainActivity : Activity(), VoronoiView.Host {
 
     // ---- apps --------------------------------------------------------------------------------
 
-    private fun loadApps() {
-        thread {
-            Apps.load(applicationContext, store)
+    /** Reloads the app list; with [only], just those packages' icons are made again. */
+    private fun loadApps(only: Set<String>? = null) {
+        worker.execute {
+            Apps.load(applicationContext, store, only)
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
                 if (store.firstRun && items.isEmpty()) seed()
@@ -534,7 +551,7 @@ class MainActivity : Activity(), VoronoiView.Host {
                 when (which) {
                     0 -> setEdit(true)
                     1 -> colorDialog(this, store, item.pkg) { applySettings() }
-                    2 -> iconDialog(this, store, item.pkg, { Apps.icon(this, Apps.forPkg(item.pkg)?.comp ?: item.comp) }) { loadApps() }
+                    2 -> iconDialog(this, store, item.pkg, { Apps.icon(this, Apps.forPkg(item.pkg)?.comp ?: item.comp) }) { loadApps(setOf(item.pkg)) }
                     3 -> ComponentName.unflattenFromString(item.comp)?.let {
                         launcherApps.startAppDetailsActivity(it, Process.myUserHandle(), null, null)
                     }

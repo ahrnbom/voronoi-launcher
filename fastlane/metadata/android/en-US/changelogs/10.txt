@@ -1,0 +1,3 @@
+* Uses less memory, and less battery when apps update in the background
+* Smoother dragging in edit mode
+* Built with Gradle 9.9 and Android Gradle Plugin 9.5

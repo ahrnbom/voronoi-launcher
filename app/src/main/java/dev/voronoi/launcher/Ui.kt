@@ -3,6 +3,7 @@ package dev.voronoi.launcher
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -143,6 +144,15 @@ fun colorPicker(ctx: Context, title: String, current: Int, noneLabel: String, on
         .show()
 }
 
+/**
+ * Shows an app icon: alpha-only (white) icons get a white tint, since an alpha-only bitmap is
+ * drawn in the paint's color, which is black by default.
+ */
+fun ImageView.setIcon(b: Bitmap?) {
+    setImageBitmap(b)
+    imageTintList = if (b?.config == Bitmap.Config.ALPHA_8) ColorStateList.valueOf(Color.WHITE) else null
+}
+
 /** Minimal stand-in for androidx's doAfterTextChanged. */
 fun EditText.doAfterTextChanged(f: (CharSequence) -> Unit) = addTextChangedListener(object : TextWatcher {
     override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -181,7 +191,7 @@ private fun showIconDialog(ctx: Activity, store: Store, pkg: String, previews: L
             val image = ImageView(ctx).apply {
                 val p = px(12f); setPadding(p, p, p, p)
                 background = if (style == current) Squircle(color, Color.WHITE, 2.5f * dp) else Squircle(color)
-                if (bmp != null) setImageBitmap(bmp)
+                if (bmp != null) setIcon(bmp)
             }
             addView(image, px(64f), px(64f))
             addView(TextView(ctx).apply {

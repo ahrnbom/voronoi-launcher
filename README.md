@@ -15,7 +15,9 @@ With the Android SDK installed (`ANDROID_HOME` set, or `sdk.dir` in `local.prope
 ```
 
 Then pick "Voronoi" as your home app (Settings → "Choose default home app" in the launcher, or
-the system's Default apps screen). Android Studio works too: open the folder and press Run.
+the system's Default apps screen). Android Studio works too: open the folder and press Run (it
+needs a version that supports Android Gradle Plugin 9.5; the build uses Gradle 9.9 and AGP's
+built-in Kotlin).
 
 Release signing reads `VORONOI_KEYSTORE` (path to the keystore), `VORONOI_KEYSTORE_PASSWORD`,
 `VORONOI_KEY_ALIAS` and `VORONOI_KEY_PASSWORD` from the environment.
@@ -118,7 +120,13 @@ binaries or services.
   Android 13+, apps installed outside an app store may first need App info → ⋮ → "Allow
   restricted settings" before access can be granted.
 - Battery: geometry is recomputed only when something moves, is added/removed or a setting
-  changes; scrolling just reuses the cached drawing, and layout/draw passes allocate nothing.
+  changes (while dragging, at most once per frame); scrolling just reuses the cached drawing, and
+  layout/draw passes allocate nothing.
+- Icon work runs on one background thread. When an app is installed, updated or removed, only
+  that app's icon is redone, and changes that happen while the launcher is hidden are handled
+  together when it's shown again.
+- Memory: icons are made at 56dp (the largest they're drawn), and white icons are alpha-only
+  bitmaps (a quarter of the memory of full-color ones).
   The only animation runs when opening/closing an app. No wallpaper, and the widget host stops
   listening while the launcher is in the background.
 - Open/close animation: the tapped cell is scaled about its centroid until it covers the screen

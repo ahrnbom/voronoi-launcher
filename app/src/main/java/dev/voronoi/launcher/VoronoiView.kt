@@ -86,7 +86,7 @@ class VoronoiView(ctx: Context, private val host: Host) : ViewGroup(ctx) {
     private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
     private val touchSlop = ViewConfiguration.get(ctx).scaledTouchSlop
-    private val bmp = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val bmp = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { color = Color.WHITE } // alpha-only icons draw in this color
     private val text = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE; textAlign = Paint.Align.CENTER; setShadowLayer(3 * dp, 0f, 0f, 0x66000000)
     }
@@ -360,11 +360,15 @@ class VoronoiView(ctx: Context, private val host: Host) : ViewGroup(ctx) {
         }
     }
 
+    private var relayoutPending = false
+    private val relayout = Runnable { relayoutPending = false; refresh() }
+
+    /** Touch events can come 2-4x per frame; the cells are recomputed at most once per frame. */
     private fun moveDragged() {
         val it = host.items.getOrNull(dragIdx) ?: return
         it.x = ((lastX + offX) / width).coerceIn(0.005f, 0.995f)
         it.y = ((lastY + offY) / width).coerceIn(0.005f, 20f)
-        refresh()
+        if (!relayoutPending) { relayoutPending = true; postOnAnimation(relayout) }
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {

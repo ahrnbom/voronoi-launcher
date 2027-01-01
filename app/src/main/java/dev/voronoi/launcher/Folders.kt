@@ -72,7 +72,7 @@ class FolderDialog(
     private fun refreshHeader() {
         val e = Apps.folderEntry(folder)
         icon.background = Squircle(Apps.color(store, folder.pkg))
-        icon.setImageBitmap(e?.let { if (store.whiteIcons) it.white else it.original })
+        icon.setIcon(e?.let { if (store.whiteIcons) it.white else it.original })
         title.text = folder.name.ifEmpty { "Folder" }
     }
 
@@ -89,7 +89,7 @@ class FolderDialog(
         for (e in apps) {
             val image = ImageView(ctx).apply {
                 val p = px(8f); setPadding(p, p, p, p)
-                setImageBitmap(if (store.whiteIcons) e.white else e.original)
+                setIcon(if (store.whiteIcons) e.white else e.original)
                 background = if (store.whiteIcons) Squircle(Apps.color(store, e.pkg)) else null
             }
             val tile = LinearLayout(ctx).apply {
